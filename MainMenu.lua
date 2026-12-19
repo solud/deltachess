@@ -903,30 +903,25 @@ function DeltaChess:RefreshLobbiesPanel()
     if rowWidth < 100 then rowWidth = 545 end
     scrollChild:SetWidth(rowWidth)
 
-    for _, child in ipairs({ scrollChild:GetChildren() }) do
-        child:Hide()
-        child:SetParent(nil)
+    -- Rows are reused on every refresh
+    if not scrollChild.rowPool then
+        scrollChild.rowPool = DeltaChess.RowPool.New(function()
+            return CreateFrame("Button", nil, scrollChild, "DeltaChessLobbyRowTemplate")
+        end)
     end
-    for _, region in ipairs({ scrollChild:GetRegions() }) do
-        region:Hide()
-        region:SetParent(nil)
-    end
+    scrollChild.rowPool:ReleaseAll()
 
     local chess = self:Chess()
     local list = chess and chess:Lobbies() or {}
     local y = 0
+    scrollChild.emptyText:SetShown(#list == 0)
     if #list == 0 then
-        local empty = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        empty:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, 0)
-        empty:SetJustifyH("LEFT")
-        empty:SetText("No open lobbies")
-        empty:SetTextColor(0.5, 0.5, 0.5)
         scrollChild:SetHeight(40)
         return
     end
     for i = 1, #list do
         local lobby = list[i]
-        local row = CreateFrame("Button", nil, scrollChild, "DeltaChessLobbyRowTemplate")
+        local row = scrollChild.rowPool:Acquire()
         row:SetWidth(rowWidth)
         row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -y)
         if i % 2 == 0 then
@@ -1017,6 +1012,9 @@ function DeltaChess:ShowChallengeFriendDialog()
             frame.playerScroll:SetScrollChild(scrollChild)
         end
         frame.scrollChild = scrollChild
+        frame.rowPool = DeltaChess.RowPool.New(function()
+            return CreateFrame("Button", nil, scrollChild, "DeltaChessPlayerRowTemplate")
+        end)
         frame.cancelBtn:SetScript("OnClick", function() frame:Hide() end)
         frame.sendBtn:SetScript("OnClick", function()
             local input = frame.nameInput:GetText()
@@ -1032,18 +1030,16 @@ function DeltaChess:ShowChallengeFriendDialog()
     local frame = self.frames.challengeFriend
     frame.nameInput:SetText("")
     frame.statusText:SetText("Looking for players...")
-    for _, child in ipairs({ frame.scrollChild:GetChildren() }) do
-        child:Hide()
-        child:SetParent(nil)
-    end
+    frame.rowPool:ReleaseAll()
     frame:Show()
     self:DiscoverPlayers("all", function(list)
         if not frame:IsShown() then return end
         frame.statusText:SetText(string.format("%d player(s) online", #list))
+        frame.rowPool:ReleaseAll()
         local y = 0
         for i = 1, #list do
             local entry = list[i]
-            local row = CreateFrame("Button", nil, frame.scrollChild, "DeltaChessPlayerRowTemplate")
+            local row = frame.rowPool:Acquire()
             row:SetPoint("TOPLEFT", frame.scrollChild, "TOPLEFT", 0, -y)
             row:SetWidth(300)
             row.label:SetText(entry.fullName)

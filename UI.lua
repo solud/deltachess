@@ -165,16 +165,34 @@ end
 -- SHARED BOARD RENDERING FUNCTIONS
 --------------------------------------------------------------------------------
 
+-- A container's labels and squares are made once and laid out again on every
+-- flip or new game, since WoW never frees frames.
+local function ReleaseBoardPools(container, interactive)
+    if not container.squarePool then
+        local kind = interactive and "Button" or "Frame"
+        local template = interactive and "DeltaChessSquareButtonTemplate" or "DeltaChessSquareFrameTemplate"
+        container.labelPool = DeltaChess.RowPool.New(function()
+            return container:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        end)
+        container.squarePool = DeltaChess.RowPool.New(function()
+            return CreateFrame(kind, nil, container, template)
+        end)
+    end
+    container.labelPool:ReleaseAll()
+    container.squarePool:ReleaseAll()
+end
+
 -- Create board squares and labels on a container frame
 -- Returns a table keyed by UCI square notation (e.g., squares.e4, squares.a1)
 function DeltaChess.UI:CreateBoardSquares(container, squareSize, labelSize, flipBoard, interactive)
     local squares = {}
     local Board = DeltaChessFramework.Board
+    ReleaseBoardPools(container, interactive)
     
     -- Create rank labels (1-8 on left side)
     for i = 1, 8 do
         local rank = flipBoard and i or (9 - i)
-        local label = container:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        local label = container.labelPool:Acquire()
         label:SetPoint("RIGHT", container, "TOPLEFT", labelSize - 3, -labelSize/2 - (i - 1) * squareSize - squareSize/2)
         label:SetText(tostring(rank))
     end
@@ -182,7 +200,7 @@ function DeltaChess.UI:CreateBoardSquares(container, squareSize, labelSize, flip
     -- Create file labels (a-h on bottom)
     for i = 1, 8 do
         local file = flipBoard and FILE_LABELS[9 - i] or FILE_LABELS[i]
-        local label = container:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        local label = container.labelPool:Acquire()
         label:SetPoint("TOP", container, "BOTTOMLEFT", labelSize + (i - 1) * squareSize + squareSize/2, labelSize - 3)
         label:SetText(file)
     end
@@ -191,8 +209,7 @@ function DeltaChess.UI:CreateBoardSquares(container, squareSize, labelSize, flip
     for row = 1, 8 do
         for col = 1, 8 do
             local uci = Board.ToSquare(row, col)
-            local template = interactive and "DeltaChessSquareButtonTemplate" or "DeltaChessSquareFrameTemplate"
-            local square = CreateFrame(interactive and "Button" or "Frame", nil, container, template)
+            local square = container.squarePool:Acquire()
             square:SetSize(squareSize, squareSize)
 
             -- Position based on board orientation
@@ -221,7 +238,10 @@ function DeltaChess.UI:CreateBoardSquares(container, squareSize, labelSize, flip
             end
 
             square.pieceTexture:SetSize(squareSize - 4, squareSize - 4)
+            square.pieceTexture:SetAlpha(1)  -- a reused square may be mid-animation or mid-drag
             square.pieceTexture:Hide()
+            if square.premoveMark then square.premoveMark:Hide() end
+            if square.premoveDot then square.premoveDot:Hide() end
             
             square.uci = uci
             squares[uci] = square
@@ -232,21 +252,11 @@ function DeltaChess.UI:CreateBoardSquares(container, squareSize, labelSize, flip
 end
 
 -- Recreate board squares with current frame.flipBoard (used when swapping sides).
--- Clears all children (labels + squares) from frame.boardContainer and creates new ones.
+-- Lays the container's labels and squares out again; they are reused, not recreated.
 -- frame must have: boardContainer, flipBoard. After call, frame.squares is updated.
 function DeltaChess.UI:RecreateBoardSquares(frame, interactive)
     local container = frame.boardContainer
     if not container then return end
-    -- Remove all regions (rank/file labels are FontStrings, not returned by GetChildren)
-    for _, region in ipairs({ container:GetRegions() }) do
-        region:ClearAllPoints()
-        region:SetParent(nil)
-    end
-    -- Remove all child frames (square frames)
-    for _, child in ipairs({ container:GetChildren() }) do
-        child:ClearAllPoints()
-        child:SetParent(nil)
-    end
     frame.squares = self:CreateBoardSquares(container, SQUARE_SIZE, LABEL_SIZE, frame.flipBoard, interactive)
 end
 

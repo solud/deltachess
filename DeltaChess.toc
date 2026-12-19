@@ -20,6 +20,7 @@ Libs/LibChessMultiplayer/lib.xml
 Libs/DeltachessFramework/lib.xml
 
 DeltaChess.lua
+RowPool.lua
 
 Frames/Templates.xml
 Frames/Windows.xml

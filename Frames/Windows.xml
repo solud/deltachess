@@ -138,6 +138,16 @@
                                 <ScrollChild>
                                     <Frame name="ChessMainMenuLobbiesChild" parentKey="scrollChild">
                                         <Size x="545" y="1"/>
+                                        <Layers>
+                                            <Layer level="OVERLAY">
+                                                <FontString parentKey="emptyText" inherits="GameFontNormal" justifyH="LEFT" text="No open lobbies" hidden="true">
+                                                    <Color r="0.5" g="0.5" b="0.5"/>
+                                                    <Anchors>
+                                                        <Anchor point="TOPLEFT"/>
+                                                    </Anchors>
+                                                </FontString>
+                                            </Layer>
+                                        </Layers>
                                     </Frame>
                                 </ScrollChild>
                             </ScrollFrame>
@@ -418,6 +428,16 @@
                         <ScrollChild>
                             <Frame name="ChessMainMenuScrollChild" parentKey="scrollChild">
                                 <Size x="545" y="1"/>
+                                <Layers>
+                                    <Layer level="OVERLAY">
+                                        <FontString parentKey="emptyText" inherits="GameFontNormal" justifyH="LEFT" text="No games played yet" hidden="true">
+                                            <Color r="0.5" g="0.5" b="0.5"/>
+                                            <Anchors>
+                                                <Anchor point="TOPLEFT"/>
+                                            </Anchors>
+                                        </FontString>
+                                    </Layer>
+                                </Layers>
                             </Frame>
                         </ScrollChild>
                     </ScrollFrame>

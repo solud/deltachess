@@ -661,17 +661,14 @@ function DeltaChess:RefreshMainMenuContent()
     if rowWidth < 100 then rowWidth = 545 end
     scrollChild:SetWidth(rowWidth)
 
-    -- Clear old entries (frames)
-    for _, child in ipairs({scrollChild:GetChildren()}) do
-        child:Hide()
-        child:SetParent(nil)
+    -- Hide old entries; their frames are reused below
+    if not scrollChild.rowPool then
+        scrollChild.rowPool = DeltaChess.RowPool.New(function()
+            DeltaChess._historyEntrySeq = (DeltaChess._historyEntrySeq or 0) + 1
+            return CreateFrame("Button", "DeltaChessHistoryEntry" .. DeltaChess._historyEntrySeq, scrollChild, "DeltaChessHistoryEntryTemplate")
+        end)
     end
-    
-    -- Clear old FontStrings/textures (regions)
-    for _, region in ipairs({scrollChild:GetRegions()}) do
-        region:Hide()
-        region:SetParent(nil)
-    end
+    scrollChild.rowPool:ReleaseAll()
     
     -- Collect all boards (active + history deserialized)
     local allBoards = {}
@@ -720,12 +717,8 @@ function DeltaChess:RefreshMainMenuContent()
     
     -- Add entries
     local yOffset = 0
-    if #allBoards == 0 then
-        local noHistory = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        noHistory:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, 0)
-        noHistory:SetText("No games played yet")
-        noHistory:SetTextColor(0.5, 0.5, 0.5)
-    else
+    scrollChild.emptyText:SetShown(#allBoards == 0)
+    if #allBoards > 0 then
         local displayCount = math.min(#allBoards, 30)
         for i = 1, displayCount do
             local board = allBoards[i]
@@ -745,8 +738,7 @@ function DeltaChess:RefreshMainMenuContent()
             local playerColor, isPlayerTurn, _ = getPlayerInfo(board)
             local windowShown = DeltaChess.UI.activeFrame and DeltaChess.UI.activeFrame.gameId == gameId and DeltaChess.UI.activeFrame:IsShown()
             
-            DeltaChess._historyEntrySeq = (DeltaChess._historyEntrySeq or 0) + 1
-            local entry = CreateFrame("Button", "DeltaChessHistoryEntry" .. DeltaChess._historyEntrySeq, scrollChild, "DeltaChessHistoryEntryTemplate")
+            local entry = scrollChild.rowPool:Acquire()
             entry:SetWidth(rowWidth)
             entry:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -yOffset)
             local textWidth = math.max(120, rowWidth - 170)
@@ -1335,6 +1327,8 @@ end
 --------------------------------------------------------------------------------
 -- PLAYER LIST POPUP (online + addon only)
 --------------------------------------------------------------------------------
+local playerListPopups = {}  -- parent window -> its popup
+
 function DeltaChess:ShowPlayerListPopup(source, parentFrame, onSelect)
     -- source: "past", "guild", "friends", "party"
     local candidates = {}
@@ -1363,40 +1357,57 @@ function DeltaChess:ShowPlayerListPopup(source, parentFrame, onSelect)
     end
     candidates = filtered
 
-    DeltaChess._playerListSeq = (DeltaChess._playerListSeq or 0) + 1
-    local popup = CreateFrame("Frame", "DeltaChessPlayerList" .. DeltaChess._playerListSeq, parentFrame, "DeltaChessPlayerListTemplate")
-    popup:SetPoint("CENTER", parentFrame, "CENTER", 0, 0)
-    -- The template close button is kept well above the window's other children.
-    -- A flat parent+50 still leaves that button drawn on top of this popup.
-    local function RaiseAboveParentChrome()
-        local level = parentFrame:GetFrameLevel() + 20
-        local closeButton = parentFrame.CloseButton
-        if closeButton then
-            level = math.max(level, closeButton:GetFrameLevel() + 5)
+    -- One popup per parent window, reused (with its rows) every time a list opens
+    local popup = playerListPopups[parentFrame]
+    if not popup then
+        DeltaChess._playerListSeq = (DeltaChess._playerListSeq or 0) + 1
+        popup = CreateFrame("Frame", "DeltaChessPlayerList" .. DeltaChess._playerListSeq, parentFrame, "DeltaChessPlayerListTemplate")
+        playerListPopups[parentFrame] = popup
+        -- The template close button is kept well above the window's other children.
+        -- A flat parent+50 still leaves that button drawn on top of this popup.
+        local function RaiseAboveParentChrome()
+            local level = parentFrame:GetFrameLevel() + 20
+            local closeButton = parentFrame.CloseButton
+            if closeButton then
+                level = math.max(level, closeButton:GetFrameLevel() + 5)
+            end
+            if level > 10000 then
+                popup:SetFrameStrata("FULLSCREEN_DIALOG")
+                popup:SetFrameLevel(100)
+            else
+                popup:SetFrameStrata(parentFrame:GetFrameStrata() or "DIALOG")
+                popup:SetFrameLevel(level)
+            end
         end
-        if level > 10000 then
-            popup:SetFrameStrata("FULLSCREEN_DIALOG")
-            popup:SetFrameLevel(100)
-        else
-            popup:SetFrameStrata(parentFrame:GetFrameStrata() or "DIALOG")
-            popup:SetFrameLevel(level)
+        popup:HookScript("OnShow", RaiseAboveParentChrome)
+        self:MakeDraggable(popup)
+
+        local scrollFrame = popup.scrollFrame
+        local scrollChild = scrollFrame:GetScrollChild() or scrollFrame.scrollChild or _G[popup:GetName() .. "ScrollScrollChild"]
+        if scrollFrame:GetScrollChild() ~= scrollChild then
+            scrollFrame:SetScrollChild(scrollChild)
         end
+        popup.scrollChild = scrollChild
+        popup.rowPool = DeltaChess.RowPool.New(function()
+            return CreateFrame("Button", nil, scrollChild, "DeltaChessPlayerRowTemplate")
+        end)
     end
-    popup:HookScript("OnShow", RaiseAboveParentChrome)
-    RaiseAboveParentChrome()
-    self:MakeDraggable(popup)
+    popup:Hide()  -- so the Show below raises it again
+    popup:ClearAllPoints()
+    popup:SetPoint("CENTER", parentFrame, "CENTER", 0, 0)
     local titleMap = { past = "Recent", guild = "Guild", friends = "Friends", party = "Party" }
     popup.TitleText:SetText(titleMap[source] or "Select Player")
 
     local statusText = popup.statusText
     statusText:SetText("Checking who has DeltaChess...")
 
-    local scrollFrame = popup.scrollFrame
-    local scrollChild = scrollFrame:GetScrollChild() or scrollFrame.scrollChild or _G[popup:GetName() .. "ScrollScrollChild"]
-    if scrollFrame:GetScrollChild() ~= scrollChild then
-        scrollFrame:SetScrollChild(scrollChild)
-    end
-    popup.scrollChild = scrollChild
+    local scrollChild = popup.scrollChild
+    popup.rowPool:ReleaseAll()
+    scrollChild:SetHeight(1)
+    popup.scrollFrame:SetVerticalScroll(0)
+    -- A reply for a list opened earlier must not fill this one
+    popup.request = (popup.request or 0) + 1
+    local request = popup.request
 
     if #candidates == 0 then
         statusText:SetText("No players to show.")
@@ -1427,7 +1438,6 @@ function DeltaChess:ShowPlayerListPopup(source, parentFrame, onSelect)
             end
             respondedList = matched
         end
-        statusText:SetText(string.format("%d player(s) with DeltaChess online.", #respondedList))
         
         -- If searching party/raid and no players responded, send message to chat
         if source == "party" and #respondedList == 0 and #candidates > 0 then
@@ -1435,10 +1445,10 @@ function DeltaChess:ShowPlayerListPopup(source, parentFrame, onSelect)
             SendChatMessage("I want to challenge someone to a game of chess. Install Delta Chess from Curseforge so that we can play together: https://www.curseforge.com/wow/addons/deltachess", chatChannel)
         end
         
-        for _, child in ipairs({ scrollChild:GetChildren() }) do
-            child:Hide()
-            child:SetParent(nil)
-        end
+        -- Another list was opened in this popup since this search started
+        if popup.request ~= request then return end
+        statusText:SetText(string.format("%d player(s) with DeltaChess online.", #respondedList))
+        popup.rowPool:ReleaseAll()
         local y = 0
         for _, entry in ipairs(respondedList) do
             local fullName = entry.fullName
@@ -1463,14 +1473,12 @@ function DeltaChess:ShowPlayerListPopup(source, parentFrame, onSelect)
                 displayName = displayName .. " |cFFFF6666(DND)|r"
             end
             
-            local btn = CreateFrame("Button", nil, scrollChild, "DeltaChessPlayerRowTemplate")
+            local btn = popup.rowPool:Acquire()
             btn:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -y)
             btn.label:SetText(displayName)
             btn:SetScript("OnClick", function()
                 if onSelect then onSelect(selectValue) end
                 popup:Hide()
-                popup:SetParent(nil)
-                popup:ClearAllPoints()
             end)
             y = y + 26
         end

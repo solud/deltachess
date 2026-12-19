@@ -17,6 +17,8 @@ externals:
   Libs/LibChessMultiplayer:
     url: https://github.com/Deltachaos/LibChessMultiplayer
     branch: main
+  # Pending: Libs/LibChessTournament, which tournaments need. It has no
+  # public repository yet. Add it here with its URL once it has one.
   Libs/LibDeflate:
     url: https://github.com/SafeteeWoW/LibDeflate
     branch: main
@@ -36,3 +38,4 @@ ignore:
   - Libs/DeltachessFramework/bin
   - Libs/DeltachessFramework/tests
   - Libs/DeltachessFramework/README.md
+  - Libs/LibChessTournament/tests

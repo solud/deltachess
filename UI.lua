@@ -1312,11 +1312,16 @@ function DeltaChess.UI:WireBoardFrame(frame)
     -- unless a queued premove continues it. A premove already waiting to fire
     -- (the short delay after the computer moved) is left to play out.
     frame:SetScript("OnHide", function(self)
+        DeltaChess.UI:StopClockTicker(self)
         local brd = DeltaChess.GetBoard(self.gameId)
         if not brd or not brd:OneOpponentIsEngine() or not brd:IsActive() then return end
         if DeltaChess.AI:IsComputersTurn(brd) then return end
         if brd:GetPremove() then return end
         brd:PauseGame()
+    end)
+    -- ShowChessBoard draws the board before showing it, so start the clock here.
+    frame:HookScript("OnShow", function(self)
+        DeltaChess.UI:UpdateClockTicker(self, DeltaChess.GetBoard(self.gameId))
     end)
     if frame.CloseButton then
         frame.CloseButton:SetScript("OnClick", function()
@@ -1647,6 +1652,30 @@ function DeltaChess.UI:UpdateBoardAnimated(frame, animateLastMove)
     end
 end
 
+-- One clock ticker per board window (frame.clockTicker). It redraws the board
+-- once a second while the window is shown and its game is running.
+function DeltaChess.UI:StopClockTicker(frame)
+    if frame.clockTicker then
+        frame.clockTicker:Cancel()
+        frame.clockTicker = nil
+    end
+end
+
+function DeltaChess.UI:UpdateClockTicker(frame, board)
+    local running = board and board:IsActive() and not board:IsPaused() and frame:IsShown()
+    if not running then
+        self:StopClockTicker(frame)
+    elseif not frame.clockTicker then
+        frame.clockTicker = C_Timer.NewTicker(1, function()
+            if DeltaChess.GetBoard(frame.gameId) then
+                DeltaChess.UI:UpdateBoard(frame)
+            else
+                DeltaChess.UI:StopClockTicker(frame)
+            end
+        end)
+    end
+end
+
 -- Update board display
 function DeltaChess.UI:UpdateBoard(frame)
     local board = DeltaChess.GetBoard(frame.gameId)
@@ -1820,12 +1849,7 @@ function DeltaChess.UI:UpdateBoard(frame)
         frame.opponentClock:Show()
     end
     -- Refresh time every second while game is active (not when paused or ended)
-    if board:IsActive() and not board:IsPaused() and frame:IsShown() then
-        C_Timer.After(1, function()
-            local board = DeltaChess.GetBoard(frame.gameId)
-            DeltaChess.UI:UpdateBoard(frame)
-        end)
-    end
+    DeltaChess.UI:UpdateClockTicker(frame, board)
     
     -- Update move history in algebraic notation
     local historyStr = DeltaChess.UI:FormatMoveHistoryText(board:GetMoveHistory())
@@ -2615,10 +2639,7 @@ function DeltaChess.UI:ApplyGameEndUIState(frame)
     if not frame or not frame.gameId then return end
     local board = DeltaChess.GetBoard(frame.gameId)
     if not board then return end
-    if frame.clockTicker then
-        frame.clockTicker:Cancel()
-        frame.clockTicker = nil
-    end
+    self:StopClockTicker(frame)
     if frame.resignButton then
         frame.resignButton:Disable()
     end

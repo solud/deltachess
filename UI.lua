@@ -1161,6 +1161,8 @@ local function SetTimeLine(line, seconds, longest)
 end
 
 --- Fill the move list with one row per full move.
+-- The first move shows no time: the clock starts on it, so
+-- Board:GetMoveDurations gives it 0 rather than the time it took.
 -- @param info table returned by BindMoveHistory
 -- @param moves array of BoardMove objects
 -- @param durations array of seconds per move (same order), or nil to hide times
@@ -1169,9 +1171,13 @@ function DeltaChess.UI:RenderMoveList(info, moves, durations, highlightIndex)
     if not info or not info.scrollChild then return end
     if info.historyText then info.historyText:SetText("") end
     local width = info.scrollChild:GetWidth()
+    local function seconds(i)
+        if i < 2 or not durations or not moves[i] then return nil end
+        return durations[i]
+    end
     local longest = 0
-    for i = 1, #moves do
-        local d = durations and durations[i]
+    for i = 2, #moves do
+        local d = seconds(i)
         if d and d > longest then longest = d end
     end
     local rowCount = math.ceil(#moves / 2)
@@ -1194,8 +1200,8 @@ function DeltaChess.UI:RenderMoveList(info, moves, durations, highlightIndex)
         row.number:SetText(r .. ".")
         row.white:SetText(san(wi))
         row.black:SetText(san(bi))
-        SetTimeLine(row.whiteTime, durations and moves[wi] and durations[wi], longest)
-        SetTimeLine(row.blackTime, durations and moves[bi] and durations[bi], longest)
+        SetTimeLine(row.whiteTime, seconds(wi), longest)
+        SetTimeLine(row.blackTime, seconds(bi), longest)
         row:Show()
     end
     for r = rowCount + 1, #info.rows do

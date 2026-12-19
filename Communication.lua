@@ -62,6 +62,12 @@ local function FailureText(code, message, detail)
     return message
 end
 
+-- The spectator controls of the game window, if it shows this game.
+local function RefreshSpectatorPanel(gameId)
+    local frame = DeltaChess.UI.activeFrame
+    if frame and frame.gameId == gameId then DeltaChess.UI:UpdateSpectatorPanel(frame) end
+end
+
 function DeltaChess:SaveChessSession()
     if not self.db or not self.chess then return end
     self.db.multiplayer = self.chess:Serialize()
@@ -535,6 +541,21 @@ function DeltaChess:BindNetworkGame(game)
         self:RefreshMainMenuContent()
         self:SaveChessSession()
     end)
+    game:OnSpectatorOffer(function(offer)
+        self.pendingSpectate = self.pendingSpectate or {}
+        self.pendingSpectate[game.id] = offer
+        DeltaChess.UI:ShowGamePopup(game.id, "CHESS_SPECTATOR_REQUEST", nil, { gameId = game.id })
+    end)
+    -- Also called when the list of watchers changes.
+    local spectatorsOn = game.spectators == true
+    game:OnSpectators(function(on)
+        if on ~= spectatorsOn then
+            spectatorsOn = on
+            self:Print(on and "Spectators can watch this game." or "Spectators are turned off for this game.")
+        end
+        RefreshSpectatorPanel(game.id)
+        self:SaveChessSession()
+    end)
 end
 
 function DeltaChess:FindMatch(opts)
@@ -924,6 +945,45 @@ function DeltaChess:RequestPause(gameId)
     if pending.state ~= "err" then
         self:Print("Pause request sent to opponent.")
     end
+end
+
+-- Each player may ask once per game.
+function DeltaChess:RequestSpectators(gameId)
+    local game = self:NetworkGame(gameId)
+    if not game then return end
+    local pending = game:OfferSpectators(function(ok, code, message)
+        -- An accept shows through OnSpectators. Turning spectators off
+        -- withdraws the ask, which needs no message.
+        if not ok and code ~= "spectate" then
+            self:Print(message or "Opponent declined spectators.")
+        end
+        RefreshSpectatorPanel(gameId)
+        self:SaveChessSession()
+    end)
+    if not pending.state then
+        self:Print("Asked your opponent to allow spectators.")
+    end
+    RefreshSpectatorPanel(gameId)
+    -- Saved now, so a reload before the answer still counts the ask.
+    self:SaveChessSession()
+end
+
+-- Either player may, without asking.
+function DeltaChess:TurnSpectatorsOff(gameId)
+    local game = self:NetworkGame(gameId)
+    if not game then return end
+    game:SpectatorsOff(function(ok, _, message)
+        if not ok then
+            self:Print("|cFFFF0000" .. (message or "Could not reach your opponent.") .. "|r")
+        end
+    end)
+end
+
+function DeltaChess:SendSpectatorResponse(gameId, accepted)
+    local offer = self.pendingSpectate and self.pendingSpectate[gameId]
+    if self.pendingSpectate then self.pendingSpectate[gameId] = nil end
+    if not offer then return end
+    if accepted then offer:Accept() else offer:Decline() end
 end
 
 function DeltaChess:SendPauseResponse(gameId, accepted)

@@ -953,6 +953,53 @@
                             <Anchor point="LEFT" relativeTo="$parentDrawButton" relativePoint="RIGHT" x="5" y="0"/>
                         </Anchors>
                     </Button>
+                    <!-- Spectator controls above the turn label. Lua sizes the panel and
+                         shrinks the move list to make room. -->
+                    <Frame name="$parentSpectators" parentKey="spectatorPanel" hidden="true">
+                        <Size x="220" y="42"/>
+                        <Anchors>
+                            <Anchor point="BOTTOMLEFT" x="0" y="52"/>
+                        </Anchors>
+                        <Layers>
+                            <Layer level="ARTWORK">
+                                <FontString parentKey="names" inherits="GameFontHighlightSmall" justifyH="LEFT" justifyV="TOP" hidden="true">
+                                    <Anchors>
+                                        <Anchor point="TOPLEFT" x="12" y="-18"/>
+                                    </Anchors>
+                                </FontString>
+                            </Layer>
+                        </Layers>
+                        <Frames>
+                            <Button name="$parentToggle" parentKey="listToggle">
+                                <Size x="220" y="16"/>
+                                <Anchors>
+                                    <Anchor point="TOPLEFT"/>
+                                </Anchors>
+                                <Layers>
+                                    <Layer level="OVERLAY">
+                                        <FontString parentKey="label" inherits="GameFontNormalSmall" justifyH="LEFT" text="+ Spectators (0)">
+                                            <Anchors>
+                                                <Anchor point="LEFT"/>
+                                            </Anchors>
+                                        </FontString>
+                                    </Layer>
+                                </Layers>
+                                <HighlightTexture file="Interface\QuestFrame\UI-QuestTitleHighlight" alphaMode="ADD"/>
+                            </Button>
+                            <Button name="$parentAsk" parentKey="askButton" inherits="UIPanelButtonTemplate" text="Allow spectators">
+                                <Size x="140" y="22"/>
+                                <Anchors>
+                                    <Anchor point="BOTTOMLEFT"/>
+                                </Anchors>
+                            </Button>
+                            <Button name="$parentOff" parentKey="offButton" inherits="UIPanelButtonTemplate" text="Turn off" hidden="true">
+                                <Size x="75" y="22"/>
+                                <Anchors>
+                                    <Anchor point="LEFT" relativeTo="$parentAsk" relativePoint="RIGHT" x="5" y="0"/>
+                                </Anchors>
+                            </Button>
+                        </Frames>
+                    </Frame>
                 </Frames>
             </Frame>
             <Frame name="$parentWaitingOverlay" parentKey="waitingOverlay" hidden="true">

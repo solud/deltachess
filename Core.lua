@@ -2092,6 +2092,27 @@ StaticPopupDialogs["CHESS_UNPAUSE_REQUEST"] = {
     preferredIndex = 3,
 }
 
+StaticPopupDialogs["CHESS_SPECTATOR_REQUEST"] = {
+    text = "%s\n\nYour opponent wants to allow spectators, so other players can watch this game. Do you accept?",
+    button1 = "Accept",
+    button2 = "Decline",
+    OnShow = function(dialog)
+        -- Ensure popup appears above the board
+        dialog:SetFrameStrata("FULLSCREEN_DIALOG")
+        dialog:SetFrameLevel(350)
+    end,
+    OnAccept = function(self, popupData)
+        DeltaChess:SendSpectatorResponse(popupData.gameId, true)
+    end,
+    OnCancel = function(self, popupData)
+        DeltaChess:SendSpectatorResponse(popupData.gameId, false)
+    end,
+    timeout = 30,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
 --------------------------------------------------------------------------------
 -- OTHER MENU FUNCTIONS
 --------------------------------------------------------------------------------

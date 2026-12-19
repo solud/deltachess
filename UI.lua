@@ -1364,10 +1364,13 @@ function DeltaChess.UI:WireBoardFrame(frame)
     frame.historyText = historyInfo.historyText
     frame.historyScrollChild = historyInfo.scrollChild
     frame.historyScroll = historyInfo.scrollFrame
+    frame.historyBg = historyInfo.historyBg
+    frame.historyBaseHeight = historyHeight
     frame.turnLabel = frame.rightPanel.turnLabel
     frame.resignButton = frame.rightPanel.resignButton
     frame.drawButton = frame.rightPanel.drawButton
     frame.closeButton = frame.rightPanel.closeButton
+    self:WireSpectatorPanel(frame)
 
     if frame.waitingOverlay and frame.waitingOverlay.bg then
         frame.waitingOverlay.bg:SetColorTexture(0, 0, 0, 0.5)
@@ -1956,10 +1959,99 @@ function DeltaChess.UI:UpdateBoard(frame)
         end
     end
     
+    self:UpdateSpectatorPanel(frame)
+
     -- Check for game end
     if board:IsEnded() then
         DeltaChess.UI:ShowGameEnd(frame.gameId, frame)
     end
+end
+
+--------------------------------------------------------------------------------
+-- SPECTATOR CONTROLS (game window)
+--------------------------------------------------------------------------------
+
+local SPECTATOR_PANEL_HEIGHT = 42  -- the buttons and the list header
+local SPECTATOR_LINE = 13
+local SPECTATOR_MAX_LINES = 8
+
+local SPECTATOR_TIPS = {
+    ["Allow spectators"] = "Ask your opponent to let other players watch this game. Each player can ask once per game.",
+    ["Asked"] = "You already asked once in this game. Your opponent can still ask you.",
+    ["Spectators on"] = "Other players can watch this game. Either player can turn spectators off.",
+    ["Not supported"] = "Your opponent's chess addon cannot show spectators.",
+}
+
+function DeltaChess.UI:WireSpectatorPanel(frame)
+    local panel = frame.rightPanel.spectatorPanel
+    frame.spectatorPanel = panel
+    panel.names:SetWidth(RIGHT_PANEL_WIDTH - 15)
+    panel.askButton:SetScript("OnClick", function()
+        DeltaChess:RequestSpectators(frame.gameId)
+    end)
+    panel.offButton:SetScript("OnClick", function()
+        DeltaChess:TurnSpectatorsOff(frame.gameId)
+    end)
+    panel.listToggle:SetScript("OnClick", function()
+        frame.spectatorsExpanded = not frame.spectatorsExpanded
+        DeltaChess.UI:UpdateSpectatorPanel(frame)
+    end)
+    -- The tip explains a disabled button too.
+    panel.askButton:SetMotionScriptsWhileDisabled(true)
+    panel.askButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(self:GetText())
+        GameTooltip:AddLine(SPECTATOR_TIPS[self:GetText()], 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    panel.askButton:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+end
+
+--- The ask and turn-off buttons and the watcher list, for a game against
+-- another player. The move list gives up the room the panel takes.
+function DeltaChess.UI:UpdateSpectatorPanel(frame)
+    local panel = frame.spectatorPanel
+    local game = DeltaChess:NetworkGame(frame.gameId)
+    if not game then
+        panel:Hide()
+        frame.historyBg:SetHeight(frame.historyBaseHeight)
+        return
+    end
+
+    local askText, canAsk = "Allow spectators", not game.over
+    if not game:Allows("spectate") then
+        askText, canAsk = "Not supported", false
+    elseif game.spectators then
+        askText, canAsk = "Spectators on", false
+    elseif game.spectateAsked or (game.spectateAnswer and not game.spectateAnswer.state) then
+        -- The library saves the one ask with the game, so this lasts through a reload.
+        askText, canAsk = "Asked", false
+    end
+    panel.askButton:SetText(askText)
+    panel.askButton:SetEnabled(canAsk)
+    panel.offButton:SetShown(game.spectators and not game.over)
+
+    local names = {}
+    for _, player in ipairs(game.watchers or {}) do
+        names[#names + 1] = player:DisplayName()
+    end
+    table.sort(names)
+    if #names > SPECTATOR_MAX_LINES then
+        local more = #names - (SPECTATOR_MAX_LINES - 1)
+        names = { unpack(names, 1, SPECTATOR_MAX_LINES - 1) }
+        names[SPECTATOR_MAX_LINES] = string.format("and %d more", more)
+    end
+    local count = #(game.watchers or {})
+    local expanded = frame.spectatorsExpanded and count > 0
+    panel.listToggle.label:SetText(string.format("%s Spectators (%d)", expanded and "-" or "+", count))
+    panel.names:SetText(expanded and table.concat(names, "\n") or "")
+    panel.names:SetShown(expanded)
+    local height = SPECTATOR_PANEL_HEIGHT + (expanded and (#names * SPECTATOR_LINE + 4) or 0)
+    panel:SetHeight(height)
+    panel:Show()
+    frame.historyBg:SetHeight(frame.historyBaseHeight - height - 6)
 end
 
 -- Show/hide waiting overlay when waiting for ACK

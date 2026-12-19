@@ -1500,7 +1500,7 @@ function DeltaChess:ShowChallengeWindow(targetPlayer)
     -- Challenge layout is ChessChallengeWindow in Frames/Windows.xml.
     if not self.frames.challengeWindow then
         local frame = ChessChallengeWindow
-        local BASE_CHALLENGE_HEIGHT = 320
+        local BASE_CHALLENGE_HEIGHT = 350
         frame:SetFrameStrata("DIALOG")
         frame:SetFrameLevel(150)
         self:MakeDraggable(frame)
@@ -1552,6 +1552,8 @@ function DeltaChess:ShowChallengeWindow(targetPlayer)
             updateColorButtons()
         end)
         updateColorButtons()
+
+        SetCheckLabel(frame.spectatorsCheck, "Allow spectators")
 
         DeltaChess.UI:CreateClockConfigPanel(frame, {
             showHandicap = true,
@@ -1613,6 +1615,7 @@ function DeltaChess:ShowChallengeWindow(targetPlayer)
                 incrementSeconds = math.floor(frame.incSlider:GetValue()),
                 handicapSeconds = (handicapSeconds > 0) and handicapSeconds or nil,
                 handicapSide = handicapSide,
+                allowSpectators = frame.spectatorsCheck:GetChecked() and true or false,
             }
 
             DeltaChess:SendChallenge(gameSettings)
@@ -1648,6 +1651,7 @@ function DeltaChess:ShowChallengeWindow(targetPlayer)
     self.frames.challengeWindow.nameInput:SetText(targetPlayer or "")
     self.frames.challengeWindow.selectedColor = "random"
     self.frames.challengeWindow.clockCheck:SetChecked(false)
+    self.frames.challengeWindow.spectatorsCheck:SetChecked(false)
     self.frames.challengeWindow.timeSlider:SetValue(10)
     self.frames.challengeWindow.incSlider:SetValue(0)
     if self.frames.challengeWindow.handicapCheck then

@@ -37,7 +37,8 @@ function DeltaChess:Chess()
     local chess, err = lib:New({
         name = "DeltaChess",
         version = self.version or "1.2.0",
-        options = { "clock", "draw", "pause" },
+        options = { "clock", "draw", "pause", "spectate" },
+        spectators = 10,  -- seats on a game's lobby
         debug = self:MultiplayerDebugEnabled(),
     })
     if not chess then
@@ -48,6 +49,17 @@ function DeltaChess:Chess()
     self.netGames = self.netGames or {}
     self:BindChess(chess)
     return chess
+end
+
+-- A failed challenge or search. When the other side's addon cannot show
+-- spectators, say how to play anyway.
+local function FailureText(code, message, detail)
+    for _, feature in ipairs(code == "unsupported" and detail and detail.features or {}) do
+        if feature == "spectate" then
+            return message .. " Untick Allow spectators to play without them."
+        end
+    end
+    return message
 end
 
 function DeltaChess:SaveChessSession()
@@ -540,10 +552,10 @@ function DeltaChess:FindMatch(opts)
 
     local pending
     local spec = {
-        onFail = function(_, message)
+        onFail = function(code, message, detail)
             if self.matchmaking ~= pending then return end
             self.matchmaking = nil
-            self:Print("|cFFFF0000" .. tostring(message or "Matchmaking failed.") .. "|r")
+            self:Print("|cFFFF0000" .. FailureText(code, message or "Matchmaking failed.", detail) .. "|r")
             self:UpdateFindMatchButton()
         end,
     }
@@ -566,6 +578,9 @@ function DeltaChess:FindMatch(opts)
         self:RememberNextGameBracket(settings.bracket)
         spec.ranked = settings.ranked ~= false
         spec.color = settings.isRandom and "random" or settings.challengerColor
+        -- Only lobbies that also allow spectators are joined, and a lobby
+        -- listed here asks for them.
+        spec.spectate = settings.allowSpectators or nil
         spec.elo = self:GetRating(settings.bracket)
         if self.ApplyEloForBracket then
             self:ApplyEloForBracket(settings.bracket)
@@ -647,6 +662,7 @@ function DeltaChess:SendChallenge(gameSettings)
     if gameSettings.ranked ~= false then
         spec.ranked = true
     end
+    spec.spectate = gameSettings.allowSpectators or nil
     if gameSettings.useClock then
         local mine = gameSettings.timeMinutes or 10
         local theirs = mine
@@ -678,10 +694,10 @@ function DeltaChess:SendChallenge(gameSettings)
         self:RememberNextGameBracket(bracket)
     end
     local watch = { done = false }
-    local function fail(code, message)
+    local function fail(code, message, detail)
         if watch.done then return end
         watch.done = true
-        self:Print("|cFFFF0000" .. tostring(message or "Challenge failed.") .. "|r")
+        self:Print("|cFFFF0000" .. FailureText(code, message or "Challenge failed.", detail) .. "|r")
         if (code == "offline" or code == "no-route") and self.Bnet and self.Bnet.SendChatWhisper then
             self.Bnet:SendChatWhisper(INSTALL_WHISPER, target)
         end

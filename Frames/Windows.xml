@@ -255,6 +255,11 @@
                                     <Anchor point="TOPLEFT" relativeTo="$parentTimeButtons" relativePoint="BOTTOMLEFT" x="0" y="-8"/>
                                 </Anchors>
                             </CheckButton>
+                            <CheckButton name="$parentSpectatorsCheck" parentKey="spectatorsCheck" inherits="UICheckButtonTemplate">
+                                <Anchors>
+                                    <Anchor point="LEFT" relativeTo="$parentRankedCheck" relativePoint="RIGHT" x="100" y="0"/>
+                                </Anchors>
+                            </CheckButton>
                             <Button name="$parentWhite" parentKey="whiteBtn" inherits="UIPanelButtonTemplate" text="White" hidden="true">
                                 <Size x="90" y="24"/>
                                 <Anchors>
@@ -700,7 +705,7 @@
     </Frame>
 
     <Frame name="ChessChallengeWindow" parent="UIParent" inherits="BasicFrameTemplateWithInset" frameStrata="DIALOG" frameLevel="150" hidden="true" movable="true" enableMouse="true">
-        <Size x="350" y="320"/>
+        <Size x="350" y="350"/>
         <Anchors>
             <Anchor point="CENTER"/>
         </Anchors>
@@ -772,10 +777,15 @@
                     <Anchor point="LEFT" relativeTo="$parentBlackButton" relativePoint="RIGHT" x="5" y="0"/>
                 </Anchors>
             </Button>
+            <CheckButton name="$parentSpectatorsCheck" parentKey="spectatorsCheck" inherits="UICheckButtonTemplate">
+                <Anchors>
+                    <Anchor point="TOPLEFT" x="12" y="-226"/>
+                </Anchors>
+            </CheckButton>
             <Frame name="$parentClock" parentKey="clockPanel" inherits="DeltaChessClockConfigTemplate">
                 <Size x="330" y="360"/>
                 <Anchors>
-                    <Anchor point="TOPLEFT" x="12" y="-242"/>
+                    <Anchor point="TOPLEFT" x="12" y="-256"/>
                 </Anchors>
             </Frame>
             <Button name="$parentSendButton" parentKey="sendBtn" inherits="UIPanelButtonTemplate" text="Send Challenge">

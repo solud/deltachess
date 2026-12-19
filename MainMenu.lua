@@ -422,6 +422,7 @@ function DeltaChess:BuildPlayGameSettings(opponent, battleTag)
         handicapSeconds = (handicapSeconds > 0) and handicapSeconds or nil,
         handicapSide = handicapSide,
         bracket = time.bracket,
+        allowSpectators = state.allowSpectators == true,
     }
 end
 
@@ -1183,6 +1184,19 @@ function DeltaChess:WireMainMenu()
     custom.rankedCheck:SetScript("OnClick", function(self)
         frame.playState.ranked = self:GetChecked() and true or false
         DeltaChess:UpdateCustomPlayVisibility()
+    end)
+    SetCheckLabel(custom.spectatorsCheck, "Allow spectators")
+    custom.spectatorsCheck:SetScript("OnClick", function(self)
+        frame.playState.allowSpectators = self:GetChecked() and true or false
+    end)
+    custom.spectatorsCheck:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Allow spectators")
+        GameTooltip:AddLine("Other players can watch the game. Find match then only joins lobbies that allow spectators.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    custom.spectatorsCheck:SetScript("OnLeave", function()
+        GameTooltip:Hide()
     end)
     custom.whiteBtn:SetScript("OnClick", function()
         frame.playState.color = COLOR.WHITE

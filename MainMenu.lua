@@ -1,4 +1,5 @@
--- MainMenu.lua - Tabbed Play / History menu (Quick includes open lobbies)
+-- MainMenu.lua - Tabbed Play / History menu (Quick includes open lobbies,
+-- Watch the games that allow spectators)
 
 local DeltaChess = LibStub("DeltaChess-1.0")
 local DeltaChessFramework = LibStub("DeltachessFramework-1.0")
@@ -89,6 +90,7 @@ function DeltaChess:LayoutMainMenuNavButtons()
             frame.playPanel.modeQuick,
             frame.playPanel.modeCustom,
             frame.playPanel.modeBot,
+            frame.playPanel.modeWatch,
         }, {
             point = "TOPLEFT",
             relativePoint = "TOPLEFT",
@@ -508,6 +510,8 @@ function DeltaChess:SelectPlayMode(mode)
     highlightButton(frame.playPanel.modeQuick, mode == "quick")
     highlightButton(frame.playPanel.modeCustom, mode == "custom")
     highlightButton(frame.playPanel.modeBot, mode == "bot")
+    highlightButton(frame.playPanel.modeWatch, mode == "watch")
+    frame.watchArea:SetShown(mode == "watch")
     if frame.quickArea then
         if mode == "quick" then frame.quickArea:Show() else frame.quickArea:Hide() end
     end
@@ -523,6 +527,8 @@ function DeltaChess:SelectPlayMode(mode)
         self:EnsureBotControls()
     elseif mode == "quick" then
         self:RefreshLobbiesPanel()
+    elseif mode == "watch" then
+        self:RefreshGamesPanel()
     end
     self:LayoutPlayActionButtons()
 end
@@ -872,7 +878,7 @@ function DeltaChess:CountOpenLobbies()
     local open = 0
     for i = 1, #list do
         local lobby = list[i]
-        if not lobby:IsMine() then
+        if not lobby:IsMine() and not self:IsGameLobby(lobby) then
             local cap = lobby:Capacity()
             local count = lobby:Count() or 0
             if type(cap) ~= "number" or cap <= 0 or count < cap then
@@ -913,7 +919,10 @@ function DeltaChess:RefreshLobbiesPanel()
     scrollChild.rowPool:ReleaseAll()
 
     local chess = self:Chess()
-    local list = chess and chess:Lobbies() or {}
+    local list = {}
+    for _, lobby in ipairs(chess and chess:Lobbies() or {}) do
+        if not self:IsGameLobby(lobby) then list[#list + 1] = lobby end
+    end
     local y = 0
     scrollChild.emptyText:SetShown(#list == 0)
     if #list == 0 then
@@ -948,6 +957,83 @@ function DeltaChess:RefreshLobbiesPanel()
         y = y + 40
     end
     scrollChild:SetHeight(math.max(y, 40))
+end
+
+-- A lobby whose game has started and allows spectators. It is listed under
+-- Watch, not with the open lobbies.
+function DeltaChess:IsGameLobby(lobby)
+    local info = lobby:Info()
+    return type(info) == "table" and info.game ~= nil
+end
+
+-- One of the player's own games, which they cannot watch.
+local function IsOwnGame(lobby)
+    return DeltaChess:NetworkGame(lobby:Info().game.id) ~= nil
+end
+
+function DeltaChess:RefreshWatchTabLabel()
+    local chess = self:Chess()
+    local count = 0
+    for _, lobby in ipairs(chess and chess:Games() or {}) do
+        if not IsOwnGame(lobby) then count = count + 1 end
+    end
+    self.frames.mainMenu.playPanel.modeWatch:SetText(string.format("Watch (%d)", count))
+end
+
+--- The Watch list: the games that allow spectators, from chess:Games().
+function DeltaChess:RefreshGamesPanel()
+    local area = self.frames.mainMenu.watchArea
+    local scrollChild = area.scrollChild
+    local rowWidth = math.floor(area.gamesScroll:GetWidth() or 0)
+    if rowWidth < 100 then rowWidth = 545 end
+    scrollChild:SetWidth(rowWidth)
+    self:RefreshWatchTabLabel()
+
+    -- Rows are reused on every refresh
+    if not scrollChild.rowPool then
+        scrollChild.rowPool = DeltaChess.RowPool.New(function()
+            return CreateFrame("Button", nil, scrollChild, "DeltaChessLobbyRowTemplate")
+        end)
+    end
+    scrollChild.rowPool:ReleaseAll()
+
+    local chess = self:Chess()
+    local games = chess and chess:Games() or {}
+    scrollChild.emptyText:SetShown(#games == 0)
+    local watching = self.watchView
+    for i, lobby in ipairs(games) do
+        local row = scrollChild.rowPool:Acquire()
+        row:SetWidth(rowWidth)
+        row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -(i - 1) * 40)
+        if i % 2 == 0 then
+            row.bg:SetColorTexture(0.1, 0.1, 0.1, 0.5)
+        else
+            row.bg:SetColorTexture(0.15, 0.15, 0.15, 0.5)
+        end
+        row.info:SetText(lobby:ToString())
+        -- A locked game would need its password; the list does not ask for one.
+        local canWatch = not IsOwnGame(lobby) and not lobby:HasPassword()
+        row.joinBtn:SetShown(canWatch)
+        if canWatch then
+            local open = watching and watching.lobbyId == lobby:Id() and not watching.ended
+            row.joinBtn:SetText(open and "Open" or "Watch")
+            row.joinBtn:SetScript("OnClick", function()
+                DeltaChess:WatchGame(lobby)
+                DeltaChess:RefreshGamesPanel()
+            end)
+        end
+    end
+    scrollChild:SetHeight(math.max(#games * 40, 40))
+end
+
+--- Redraw the Watch label, and the list when it shows.
+function DeltaChess:RefreshWatchList()
+    local menu = self.frames.mainMenu
+    if menu.activeTab == "play" and menu.playState.mode == "watch" then
+        self:RefreshGamesPanel()
+    else
+        self:RefreshWatchTabLabel()
+    end
 end
 
 function DeltaChess:JoinLobbyFromMenu(lobby)
@@ -1092,6 +1178,7 @@ function DeltaChess:WireMainMenu()
     frame.quickArea = frame.playPanel.quickArea
     frame.customArea = frame.playPanel.customArea
     frame.botArea = frame.playPanel.botArea
+    frame.watchArea = frame.playPanel.watchArea
 
     self:BuildTimeButtons(frame)
 
@@ -1109,6 +1196,13 @@ function DeltaChess:WireMainMenu()
         lobbiesScroll:SetScrollChild(lobbyChild)
     end
     frame.quickArea.scrollChild = lobbyChild
+
+    local gamesScroll = frame.watchArea.gamesScroll
+    local gamesChild = gamesScroll.scrollChild or ChessMainMenuGamesChild
+    if gamesScroll:GetScrollChild() ~= gamesChild then
+        gamesScroll:SetScrollChild(gamesChild)
+    end
+    frame.watchArea.scrollChild = gamesChild
 
     frame.dndCheck = frame.profileBar.dndCheck
     SetCheckLabel(frame.dndCheck, "DND")
@@ -1173,6 +1267,7 @@ function DeltaChess:WireMainMenu()
     frame.playPanel.modeQuick:SetScript("OnClick", function() DeltaChess:SelectPlayMode("quick") end)
     frame.playPanel.modeCustom:SetScript("OnClick", function() DeltaChess:SelectPlayMode("custom") end)
     frame.playPanel.modeBot:SetScript("OnClick", function() DeltaChess:SelectPlayMode("bot") end)
+    frame.playPanel.modeWatch:SetScript("OnClick", function() DeltaChess:SelectPlayMode("watch") end)
 
     frame.quickArea.quickFindBtn:SetScript("OnClick", function()
         DeltaChess:FindMatch({ quick = true })
@@ -1297,6 +1392,7 @@ function DeltaChess:WireMainMenu()
             if menu and menu.activeTab == "play" and menu.playState and menu.playState.mode == "quick" then
                 DeltaChess:RefreshLobbiesPanel()
             end
+            DeltaChess:RefreshWatchList()
         end)
     end
 end
@@ -1317,6 +1413,7 @@ function DeltaChess:ShowMainMenu()
     end
     self:UpdateOpenBoardButton()
     self:RefreshLobbiesTabLabel()
+    self:RefreshWatchTabLabel()
     self:UpdateFindMatchButton()
     self:SelectMainMenuTab(self.frames.mainMenu.activeTab or "play")
     self.frames.mainMenu:Show()

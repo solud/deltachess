@@ -215,6 +215,7 @@ local function lobby(title, mine)
     Count = function() return 1 end,
     IsMine = function() return mine or false end,
     HasPassword = function() return false end,
+    Info = function() return {} end,
   }
 end
 

@@ -1,7 +1,7 @@
 --[[
   Spectator tests: allowing spectators from a challenge, the ask button,
-  popup and watcher list in the game window, and the window that follows a
-  watched game.
+  popup and watcher list in the game window, the Watch list, and the window
+  that follows a watched game.
   Run with: lua5.1 Libs/LibUnitWow/run.lua --no-toc
 ]]
 
@@ -390,4 +390,87 @@ A.test("a watched game opens again after a reload", function()
     assertEq(view.ply, 2)
     assertEq(next(db.games), nil)
   end, db)
+end)
+
+-- The Watch list ----------------------------------------------------------------------
+
+-- The main menu's Play panel in Watch mode, as Windows.xml declares it.
+local function watchMenu()
+  return {
+    activeTab = "play",
+    playState = { mode = "watch" },
+    playPanel = { modeWatch = A.widget() },
+    watchArea = { gamesScroll = A.widget(), scrollChild = A.widget({ "emptyText" }) },
+  }
+end
+
+A.test("the Watch list comes from Games() and reuses its rows", function()
+  local alice, bob, carol = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob"), A.addonClient("carol", "Carol")
+  local dave, erin = A.addonClient("dave", "Dave"), A.addonClient("erin", "Erin")
+  local clients = { alice, bob, carol, dave, erin }
+  local white = spectatedGame(clients, alice, bob)
+  A.startGame(clients, dave, erin, { color = "white" })  -- no spectators: not listed
+
+  -- A player sees their own game without a Watch button.
+  A.asAddon(bob, function()
+    DeltaChess.netGames = bob.chess.games  -- as BindNetworkGame keeps them
+    DeltaChess.frames.mainMenu = watchMenu()
+    DeltaChess:RefreshGamesPanel()
+    local row = DeltaChess.frames.mainMenu.watchArea.scrollChild.rowPool.rows[1]
+    assertEq(row.info:GetText(), "Alice vs Bob · 10+0 · 0 watching")
+    assertFalse(row.joinBtn:IsShown())
+    assertEq(DeltaChess.frames.mainMenu.playPanel.modeWatch:GetText(), "Watch (0)")
+  end)
+
+  A.asAddon(carol, function()
+    local menu = watchMenu()
+    DeltaChess.frames.mainMenu = menu
+    local child = menu.watchArea.scrollChild
+    for _ = 1, 30 do DeltaChess:RefreshGamesPanel() end
+    local pool = child.rowPool
+    assertEq(A.shownRows(pool), 1)
+    assertEq(A.created.DeltaChessLobbyRowTemplate, 1, "rows are reused")
+    assertTrue(pool.rows[1].joinBtn:IsShown())
+    assertEq(pool.rows[1].joinBtn:GetText(), "Watch")
+    assertEq(menu.playPanel.modeWatch:GetText(), "Watch (1)")
+
+    -- Watch from the list. The row then counts Carol and reads Open.
+    pool.rows[1].joinBtn:GetScript("OnClick")()
+    advance(clients, 4)
+    assertTrue(DeltaChess.watchView.synced, "watching from the list")
+    DeltaChess:RefreshGamesPanel()
+    assertEq(pool.rows[1].info:GetText(), "Alice vs Bob · 10+0 · 1 watching")
+    assertEq(pool.rows[1].joinBtn:GetText(), "Open")
+
+    -- A second game allows spectators: one more row.
+    A.startGame(clients, erin, dave, { color = "black", spectate = true })
+    advance(clients, 2)
+    DeltaChess:RefreshGamesPanel()
+    assertEq(A.shownRows(pool), 2)
+    assertEq(A.created.DeltaChessLobbyRowTemplate, 2)
+
+    -- Games end and their lobbies close: the list empties, no rows are made.
+    white:Resign()
+    for _, game in pairs(erin.chess.games) do game:Resign() end
+    advance(clients, 10)
+    DeltaChess:RefreshGamesPanel()
+    assertEq(A.shownRows(pool), 0)
+    assertTrue(child.emptyText:IsShown())
+    assertEq(A.created.DeltaChessLobbyRowTemplate, 2)
+    assertEq(menu.playPanel.modeWatch:GetText(), "Watch (0)")
+  end)
+end)
+
+A.test("games in progress are listed under Watch, not with the open lobbies", function()
+  local alice, bob, carol = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob"), A.addonClient("carol", "Carol")
+  spectatedGame({ alice, bob, carol }, alice, bob)
+  A.asAddon(carol, function()
+    local quick = { lobbiesScroll = A.widget(), scrollChild = A.widget({ "emptyText" }) }
+    DeltaChess.frames.mainMenu = { quickArea = quick }
+    assertEq(#DeltaChess.chess:Lobbies(), 1)
+    DeltaChess:RefreshLobbiesPanel()
+    assertEq(A.shownRows(quick.scrollChild.rowPool), 0)
+    assertTrue(quick.scrollChild.emptyText:IsShown())
+    assertEq(DeltaChess:CountOpenLobbies(), 0)
+  end)
 end)

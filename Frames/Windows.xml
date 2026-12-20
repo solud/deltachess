@@ -123,6 +123,53 @@
                             <Anchor point="LEFT" relativeTo="$parentModeCustom" relativePoint="RIGHT" x="8" y="0"/>
                         </Anchors>
                     </Button>
+                    <Button name="$parentModeWatch" parentKey="modeWatch" inherits="UIPanelButtonTemplate" text="Watch">
+                        <Size x="140" y="28"/>
+                        <Anchors>
+                            <Anchor point="LEFT" relativeTo="$parentModeBot" relativePoint="RIGHT" x="8" y="0"/>
+                        </Anchors>
+                    </Button>
+
+                    <!-- Games with spectators on, from chess:Games(). -->
+                    <Frame name="$parentWatchArea" parentKey="watchArea" hidden="true">
+                        <Anchors>
+                            <Anchor point="TOPLEFT" relativeTo="$parentModeQuick" relativePoint="BOTTOMLEFT" x="0" y="-16"/>
+                            <Anchor point="BOTTOMRIGHT"/>
+                        </Anchors>
+                        <Layers>
+                            <Layer level="OVERLAY">
+                                <FontString parentKey="hint" inherits="GameFontNormalSmall" justifyH="LEFT" text="Games whose players allow spectators. You can watch one game at a time.">
+                                    <Anchors>
+                                        <Anchor point="BOTTOMLEFT" x="0" y="6"/>
+                                        <Anchor point="BOTTOMRIGHT" x="-20" y="6"/>
+                                    </Anchors>
+                                </FontString>
+                            </Layer>
+                        </Layers>
+                        <Frames>
+                            <ScrollFrame name="$parentGamesScroll" parentKey="gamesScroll" inherits="UIPanelScrollFrameTemplate">
+                                <Anchors>
+                                    <Anchor point="TOPLEFT" x="0" y="0"/>
+                                    <Anchor point="BOTTOMRIGHT" x="-20" y="28"/>
+                                </Anchors>
+                                <ScrollChild>
+                                    <Frame name="ChessMainMenuGamesChild" parentKey="scrollChild">
+                                        <Size x="545" y="1"/>
+                                        <Layers>
+                                            <Layer level="OVERLAY">
+                                                <FontString parentKey="emptyText" inherits="GameFontNormal" justifyH="LEFT" text="No games to watch" hidden="true">
+                                                    <Color r="0.5" g="0.5" b="0.5"/>
+                                                    <Anchors>
+                                                        <Anchor point="TOPLEFT"/>
+                                                    </Anchors>
+                                                </FontString>
+                                            </Layer>
+                                        </Layers>
+                                    </Frame>
+                                </ScrollChild>
+                            </ScrollFrame>
+                        </Frames>
+                    </Frame>
 
                     <Frame name="$parentQuickArea" parentKey="quickArea" hidden="true">
                         <Anchors>

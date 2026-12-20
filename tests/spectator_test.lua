@@ -1,11 +1,14 @@
 --[[
-  Spectator tests: allowing spectators from a challenge, and the ask button,
-  popup and watcher list in the game window.
+  Spectator tests: allowing spectators from a challenge, the ask button,
+  popup and watcher list in the game window, and the window that follows a
+  watched game.
   Run with: lua5.1 Libs/LibUnitWow/run.lua --no-toc
 ]]
 
 local Test = require("test")
 local A = dofile("tests/addon_world.lua")
+Test.load("Spectate.lua")
+Test.load("SpectatorWindow.lua")
 
 local DeltaChess = A.DeltaChess
 local assertEq = Test.assertEq
@@ -26,6 +29,22 @@ local function gameWindow(gameId)
   DeltaChess.UI:WireSpectatorPanel(frame)
   return frame, panel
 end
+
+-- ChessSpectatorFrame, as Windows.xml declares it.
+local function spectatorFrame()
+  local frame = A.widget({ "TitleText", "CloseButton", "flipButton", "boardContainer", "topBar", "bottomBar", "banner" })
+  for _, bar in ipairs({ frame.topBar, frame.bottomBar }) do
+    for _, key in ipairs({ "bg", "nameText", "timeDisplay", "capturedContainer" }) do bar[key] = A.widget() end
+  end
+  frame.banner.bg, frame.banner.text = A.widget(), A.widget()
+  local history = A.widget({ "historyBg", "label", "scrollFrame" })
+  history.scrollFrame.scrollChild = A.widget({ "historyText" })
+  frame.rightPanel = { history = history, statusLabel = A.widget(), leaveButton = A.widget() }
+  frame:Hide()
+  return frame
+end
+A.extraGlobals.ChessSpectatorFrame = spectatorFrame
+A.extraFields.watchView = A.NIL
 
 -- Give the addon the board and binding a started network game has.
 local function adopt(game, white, black)
@@ -179,4 +198,196 @@ A.test("the controls explain an opponent without spectators and stay off compute
     assertFalse(computerPanel:IsShown())
     assertEq(computer.historyBg:GetHeight(), 440, "the move list keeps its full height")
   end)
+end)
+
+-- Watching -----------------------------------------------------------------------------
+
+-- Alice hosts and plays white against Bob, with spectators on and a clock.
+local function spectatedGame(clients, alice, bob)
+  return A.startGame(clients, alice, bob, { color = "white", clock = "10+0", spectate = true })
+end
+
+local function play(clients, game, uci, times)
+  local ok
+  game:Move(uci, times, function(got) ok = got end)
+  A.waitFor(clients, function() return ok ~= nil end, 10)
+  assertEq(ok, true, "move " .. uci)
+  -- The mover broadcasts once the accept arrives. Let that reach the watchers.
+  advance(clients, 1)
+end
+
+-- The addon watches the only listed game and waits for the snapshot.
+local function watchListedGame(clients)
+  local games = DeltaChess.chess:Games()
+  assertEq(#games, 1)
+  local view = DeltaChess:WatchGame(games[1])
+  assertTrue(view ~= nil, "watch failed")
+  assertTrue(A.waitFor(clients, function() return view.synced end, 10), "no snapshot")
+  return view, ChessSpectatorFrame
+end
+
+local function fenAfter(moves)
+  local board = LibStub("DeltachessFramework-1.0").Board.New()
+  for uci in moves:gmatch("%S+") do board:MakeMoveUci(uci) end
+  return board:GetFen()
+end
+
+A.test("the watch window follows a snapshot, then moves, then a gap and a resync", function()
+  local alice, bob, carol = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob"), A.addonClient("carol", "Carol")
+  local clients = { alice, bob, carol }
+  local white, black = spectatedGame(clients, alice, bob)
+  play(clients, white, "e2e4", { hostTime = 9.75, opponentTime = 10 })
+  play(clients, black, "c7c5", { hostTime = 9.75, opponentTime = 9.5 })
+
+  A.asAddon(carol, function(out, db)
+    local view, window = watchListedGame(clients)
+    assertTrue(window:IsShown(), "the window opened")
+    assertEq(DeltaChess.UI.activeFrame, false, "the game window is left alone")
+    assertEq(db.watching.lobbyId, view.lobbyId)
+
+    -- The snapshot: two moves, white to move, both clocks.
+    assertEq(window.TitleText:GetText(), "Watching: Alice vs Bob")
+    assertEq(window.bottomBar.nameText:GetText(), "Alice")
+    assertEq(window.topBar.nameText:GetText(), "Bob")
+    assertEq(view.board:GetFen(), fenAfter("e2e4 c7c5"))
+    assertEq(window.rightPanel.statusLabel:GetText(), "White to move, move 2")
+    assertTrue(window.historyInfo.historyText:GetText():find("c5", 1, true) ~= nil)
+    assertEq(window.bottomBar.timeDisplay:GetText(), "|cFFFFFF0009:45|r", "White's clock runs")
+    assertEq(window.topBar.timeDisplay:GetText(), "|cFFFFFFFF09:30|r")
+    advance(clients, 5)
+    assertEq(view:ClockSeconds("white"), 580)
+    assertEq(view:ClockSeconds("black"), 570, "only the side to move loses time")
+    assertEq(#out.timers.tickers, 1, "one clock ticker")
+
+    -- Moves as they are played.
+    play(clients, white, "g1f3", { hostTime = 9.5, opponentTime = 9.5 })
+    assertEq(view.ply, 3)
+    assertEq(window.rightPanel.statusLabel:GetText(), "Black to move, move 2")
+
+    -- A lost feed message leaves a gap. The next move pulls a snapshot,
+    -- which is the only way the lost move can show.
+    local ns = carol.lib._ns
+    local deliver = ns.onFeed
+    ns.onFeed = function(chess, player, message, lobby)
+      if message.kind == "move" and message.ply == 4 then return end
+      return deliver(chess, player, message, lobby)
+    end
+    play(clients, black, "d7d6", { hostTime = 9.5, opponentTime = 9.25 })
+    assertEq(view.ply, 3, "nothing shown for the lost move")
+    ns.onFeed = deliver
+    play(clients, white, "d2d4", { hostTime = 9.25, opponentTime = 9.25 })
+    advance(clients, 3)
+    assertEq(view.ply, 5)
+    assertEq(view.board:GetFen(), fenAfter("e2e4 c7c5 g1f3 d7d6 d2d4"))
+    assertEq(window.rightPanel.statusLabel:GetText(), "Black to move, move 3")
+
+    -- Flip puts Black at the bottom, and is remembered for a reload.
+    window.flipButton:GetScript("OnClick")()
+    assertEq(window.bottomBar.nameText:GetText(), "Bob")
+    assertEq(window.topBar.nameText:GetText(), "Alice")
+    assertTrue(db.watching.flipped)
+  end)
+end)
+
+A.test("the end banner shows the result, and a watched game never reaches ChessDB.games", function()
+  local alice, bob, carol = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob"), A.addonClient("carol", "Carol")
+  local clients = { alice, bob, carol }
+  local white, black = spectatedGame(clients, alice, bob)
+
+  A.asAddon(carol, function(_, db)
+    local view, window = watchListedGame(clients)
+    play(clients, white, "e2e4", { hostTime = 9.75, opponentTime = 10 })
+    play(clients, black, "e7e5", { hostTime = 9.75, opponentTime = 9.75 })
+    assertFalse(window.banner:IsShown())
+
+    white:Resign()
+    advance(clients, 2)
+    assertTrue(window.banner:IsShown())
+    assertEq(window.banner.text:GetText(), "Game over. Bob wins by resignation.")
+    assertEq(window.rightPanel.statusLabel:GetText(), "0-1")
+    assertFalse(view:ClockRunning(), "clocks stop at the result")
+
+    -- The game's lobby closes a few seconds later. The result stays up.
+    advance(clients, 10)
+    assertTrue(view.ended ~= nil)
+    assertEq(window.banner.text:GetText(), "Game over. Bob wins by resignation.")
+    assertEq(window.rightPanel.leaveButton:GetText(), "Close")
+
+    -- Nothing about the watched game was kept as one of ours.
+    assertEq(next(db.games), nil)
+    assertEq(next(db.history), nil)
+    assertEq(next(DeltaChess.netGames), nil)
+    assertEq(next(carol.chess.games or {}), nil)
+
+    window.rightPanel.leaveButton:GetScript("OnClick")()
+    assertFalse(window:IsShown())
+    assertEq(DeltaChess.watchView, nil)
+    assertEq(db.watching, nil, "nothing to watch again after a reload")
+  end)
+end)
+
+A.test("the banner says so when the players turn spectators off", function()
+  local alice, bob, carol = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob"), A.addonClient("carol", "Carol")
+  local clients = { alice, bob, carol }
+  local white, black = spectatedGame(clients, alice, bob)
+
+  A.asAddon(carol, function()
+    local view, window = watchListedGame(clients)
+    play(clients, white, "d2d4", { hostTime = 9.75, opponentTime = 10 })
+    black:SpectatorsOff()
+    advance(clients, 2)
+    assertEq(window.banner.text:GetText(), "Spectating ended. The players turned spectators off.")
+    assertEq(window.rightPanel.statusLabel:GetText(), "Spectating ended")
+    assertEq(window.rightPanel.leaveButton:GetText(), "Close")
+    assertFalse(view:ClockRunning())
+  end)
+end)
+
+A.test("a player whose own game has spectators is told why they cannot watch", function()
+  local alice, bob = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob")
+  local carol, dave = A.addonClient("carol", "Carol"), A.addonClient("dave", "Dave")
+  local clients = { alice, bob, carol, dave }
+  local mine = spectatedGame(clients, alice, bob)
+  A.startGame(clients, carol, dave, { color = "white", spectate = true })
+  A.asAddon(alice, function(out)
+    adopt(mine, "Alice", "Bob")
+    local other
+    for _, lobby in ipairs(DeltaChess.chess:Games()) do
+      if lobby:Info().game.id ~= mine.id then other = lobby end
+    end
+    assertTrue(other ~= nil, "Carol's game is listed")
+    assertEq(DeltaChess:WatchGame(other), nil)
+    assertEq(A.lastPrinted(out), "|cFFFF0000You can watch other games once your own game with spectators ends.|r")
+    assertEq(DeltaChess.watchView, nil)
+  end)
+end)
+
+A.test("a watched game opens again after a reload", function()
+  local alice, bob, carol = A.addonClient("alice", "Alice"), A.addonClient("bob", "Bob"), A.addonClient("carol", "Carol")
+  local clients = { alice, bob, carol }
+  local white, black = spectatedGame(clients, alice, bob)
+  local db = A.newDb()
+  A.asAddon(carol, function()
+    local _, window = watchListedGame(clients)
+    play(clients, white, "e2e4", { hostTime = 9.75, opponentTime = 10 })
+    window.flipButton:GetScript("OnClick")()
+    DeltaChess:SaveChessSession()
+  end, db)
+
+  A.W.dropClient(carol)
+  local again = A.addonClient("carol", "Carol")
+  clients = { alice, bob, again }
+  A.asAddon(again, function()
+    DeltaChess:RestoreChessSession()
+    DeltaChess:RestoreWatch()
+    local view = DeltaChess.watchView
+    assertTrue(view ~= nil, "watching again")
+    assertTrue(ChessSpectatorFrame:IsShown())
+    assertTrue(view.flipped, "the flip is kept")
+    assertTrue(A.waitFor(clients, function() return view.synced end, 10))
+    assertEq(view.ply, 1)
+    play(clients, black, "e7e5", { hostTime = 9.75, opponentTime = 9.75 })
+    assertEq(view.ply, 2)
+    assertEq(next(db.games), nil)
+  end, db)
 end)

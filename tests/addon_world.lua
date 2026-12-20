@@ -117,6 +117,7 @@ function A.widget(children)
   function w:ClearAllPoints() self.points = {} end
   function w:SetPoint(...) table.insert(self.points, { ... }) end
   function w:GetFrameLevel() return 10 end
+  function w:GetStringHeight() return 0 end
   function w:CreateFontString()
     A.created.FontString = (A.created.FontString or 0) + 1
     return A.widget()

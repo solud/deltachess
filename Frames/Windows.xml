@@ -1092,6 +1092,69 @@
         </Frames>
     </Frame>
 
+    <!-- A watched game (SpectatorWindow.lua): read-only board, both clocks, the
+         move list, Flip and Leave, and a banner over the board once the game or
+         spectating ends. -->
+    <Frame name="ChessSpectatorFrame" parent="UIParent" inherits="DeltaChessBoardShellTemplate">
+        <Frames>
+            <Button name="$parentFlipButton" parentKey="flipButton" inherits="UIPanelButtonTemplate" text="Flip">
+                <Size x="35" y="22"/>
+                <Anchors>
+                    <Anchor point="TOPRIGHT" relativeKey="$parent.CloseButton" relativePoint="TOPLEFT"/>
+                </Anchors>
+            </Button>
+            <Frame name="$parentBanner" parentKey="banner" hidden="true">
+                <Size x="400" y="64"/>
+                <Anchors>
+                    <Anchor point="CENTER" relativeTo="$parentBoard" relativePoint="CENTER" x="10" y="10"/>
+                </Anchors>
+                <Layers>
+                    <Layer level="BACKGROUND">
+                        <Texture parentKey="bg" setAllPoints="true"/>
+                    </Layer>
+                    <Layer level="OVERLAY">
+                        <FontString parentKey="text" inherits="GameFontNormalLarge" justifyH="CENTER" justifyV="MIDDLE">
+                            <Size x="380" y="56"/>
+                            <Anchors>
+                                <Anchor point="CENTER"/>
+                            </Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+            </Frame>
+            <Frame name="$parentRightPanel" parentKey="rightPanel">
+                <Size x="220" y="510"/>
+                <Anchors>
+                    <Anchor point="TOPLEFT" relativeTo="$parentTopBar" relativePoint="TOPRIGHT" x="10" y="0"/>
+                </Anchors>
+                <Layers>
+                    <Layer level="ARTWORK">
+                        <FontString parentKey="statusLabel" inherits="GameFontNormal" justifyH="LEFT">
+                            <Size x="220" y="16"/>
+                            <Anchors>
+                                <Anchor point="BOTTOMLEFT" x="0" y="35"/>
+                            </Anchors>
+                        </FontString>
+                    </Layer>
+                </Layers>
+                <Frames>
+                    <Frame name="$parentHistory" parentKey="history" inherits="DeltaChessMoveHistoryTemplate">
+                        <Size x="220" y="470"/>
+                        <Anchors>
+                            <Anchor point="TOPLEFT"/>
+                        </Anchors>
+                    </Frame>
+                    <Button name="$parentLeaveButton" parentKey="leaveButton" inherits="UIPanelButtonTemplate" text="Leave">
+                        <Size x="220" y="25"/>
+                        <Anchors>
+                            <Anchor point="BOTTOMLEFT" x="0" y="5"/>
+                        </Anchors>
+                    </Button>
+                </Frames>
+            </Frame>
+        </Frames>
+    </Frame>
+
     <Frame name="ChessPromotionDialog" parent="UIParent" inherits="BasicFrameTemplateWithInset" frameStrata="FULLSCREEN_DIALOG" frameLevel="350" hidden="true">
         <Size x="256" y="122"/>
         <Anchors>

@@ -37,5 +37,7 @@ ChessAI.lua
 UI.lua
 Bnet.lua
 Communication.lua
+Spectate.lua
+SpectatorWindow.lua
 SavedData.lua
 Minimap.lua

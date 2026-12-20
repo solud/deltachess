@@ -124,6 +124,8 @@ local function Initialize()
         if DeltaChess.RestoreChessSession then
             DeltaChess:RestoreChessSession()
         end
+        -- LibMultiplayer keeps a spectator seat across a reload.
+        DeltaChess:RestoreWatch()
     end
 
     -- Engine searches live in memory only. A reload during the computer's move

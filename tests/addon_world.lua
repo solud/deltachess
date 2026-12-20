@@ -142,6 +142,20 @@ local function fakeCreateFrame(_, _, _, template)
   return A.widget(A.CHILDREN[template])
 end
 
+-- ChessSpectatorFrame, as Windows.xml declares it.
+function A.spectatorFrame()
+  local frame = A.widget({ "TitleText", "CloseButton", "flipButton", "boardContainer", "topBar", "bottomBar", "banner" })
+  for _, bar in ipairs({ frame.topBar, frame.bottomBar }) do
+    for _, key in ipairs({ "bg", "nameText", "timeDisplay", "capturedContainer" }) do bar[key] = A.widget() end
+  end
+  frame.banner.bg, frame.banner.text = A.widget(), A.widget()
+  local history = A.widget({ "historyBg", "label", "scrollFrame" })
+  history.scrollFrame.scrollChild = A.widget({ "historyText" })
+  frame.rightPanel = { history = history, statusLabel = A.widget(), leaveButton = A.widget() }
+  frame:Hide()
+  return frame
+end
+
 -- Timers that never fire on their own; tickers are kept in out.timers.tickers.
 local function fakeTimers()
   local timers = { tickers = {} }

@@ -72,6 +72,7 @@ end
 
 function WatchView:Changed()
     DeltaChess.SpectatorWindow:Refresh(self)
+    if self.onChange then self.onChange() end
 end
 
 function WatchView:ApplySnapshot(snapshot)

@@ -47,13 +47,16 @@ local function Wire(frame)
     frame.banner.bg:SetColorTexture(0, 0, 0, 0.75)
     frame.banner:SetFrameLevel(frame.boardContainer:GetFrameLevel() + 5)  -- over the squares
 
-    local function leave() DeltaChess:LeaveWatch() end
+    -- A board of the proctor grid only closes; the grid keeps following it.
+    local function leave()
+        if frame.view == DeltaChess.watchView then DeltaChess:LeaveWatch() else frame:Hide() end
+    end
     frame.rightPanel.leaveButton:SetScript("OnClick", leave)
     frame.CloseButton:SetScript("OnClick", leave)
     frame.flipButton:SetScript("OnClick", function()
         local view = frame.view
         view.flipped = not view.flipped
-        DeltaChess.db.watching.flipped = view.flipped
+        if view == DeltaChess.watchView then DeltaChess.db.watching.flipped = view.flipped end
         SpectatorWindow:Render()
     end)
     frame:HookScript("OnShow", UpdateTicker)
@@ -96,7 +99,9 @@ end
 function SpectatorWindow:Render()
     local frame = ChessSpectatorFrame
     local view = frame.view
-    frame.TitleText:SetText("Watching: " .. view:PlayerName("white") .. " vs " .. view:PlayerName("black"))
+    local players = view:PlayerName("white") .. " vs " .. view:PlayerName("black")
+    frame.TitleText:SetText(view.boardNumber and string.format("Board %d: %s", view.boardNumber, players)
+        or ("Watching: " .. players))
 
     if frame.flipBoard ~= view.flipped then
         frame.flipBoard = view.flipped

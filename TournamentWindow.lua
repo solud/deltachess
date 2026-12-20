@@ -129,6 +129,12 @@ local function Build()
     frame.mine = Text(frame, "GameFontGreen")
     frame.mine:SetPoint("TOPLEFT", frame.status, "BOTTOMLEFT", 0, -4)
     frame.mine:SetWidth(WIDTH - 32)
+    -- The organizer's newest open alert; a click opens that board in the grid.
+    frame.alert = CreateFrame("Button", nil, frame)
+    frame.alert:SetSize(WIDTH - 32, 16)
+    frame.alert:SetPoint("TOPLEFT", frame.mine, "BOTTOMLEFT", 0, -4)
+    frame.alert.text = Text(frame.alert, "GameFontRedSmall")
+    frame.alert.text:SetAllPoints()
 
     local right = 16 + LIST_WIDTH + 30
     frame.leftLabel = Text(frame, "GameFontNormal")
@@ -145,6 +151,20 @@ local function Build()
         { x = 4, width = 24, justify = "RIGHT" }, { x = 32, width = 138 }, { x = 172, width = 34, justify = "RIGHT" },
         { x = 214, width = 114 },
     })
+
+    -- The organizer adds a player by name.
+    frame.addBox = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+    frame.addBox:SetSize(180, 20)
+    frame.addBox:SetAutoFocus(false)
+    frame.addBox:SetPoint("BOTTOMLEFT", 22, 46)
+    local function add()
+        if DeltaChess:ProctorAddPlayer(frame.addBox:GetText()) then frame.addBox:SetText("") end
+        frame.addBox:ClearFocus()
+    end
+    frame.addBox:SetScript("OnEnterPressed", add)
+    frame.addBox:SetScript("OnEscapePressed", frame.addBox.ClearFocus)
+    frame.addBtn = Button(frame, "Add player", 100, add)
+    frame.addBtn:SetPoint("LEFT", frame.addBox, "RIGHT", 8, 0)
 
     frame.buttons = {}
     for i = 1, MAX_BUTTONS do
@@ -187,6 +207,15 @@ function TournamentWindow:Refresh()
     frame.header:SetText(view.header)
     frame.status:SetText(view.status)
     frame.mine:SetText(view.mine or "")
+    local organizing = view.organizer and not view.gone
+    local alerts = organizing and DeltaChess:TournamentAlerts() or {}
+    frame.alert:SetShown(#alerts > 0)
+    if #alerts > 0 then
+        frame.alert.text:SetText(string.format("%d %s: %s", #alerts, #alerts == 1 and "alert" or "alerts", alerts[1].text))
+        frame.alert:SetScript("OnClick", function() DeltaChess:ShowProctorGrid(alerts[1].p) end)
+    end
+    frame.addBox:SetShown(organizing and view.phase ~= "done")
+    frame.addBtn:SetShown(organizing and view.phase ~= "done")
 
     local waiting = view.phase == "waiting"
     frame.roster.scroll:SetShown(waiting)

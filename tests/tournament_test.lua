@@ -1,7 +1,7 @@
 --[[
   Tournament tests: the Tournaments list, joining, the create panel, the
   tournament window for organizer, players and watchers, tournament games
-  in the game window.
+  in the game window, and the proctor grid.
   Run with: lua5.1 Libs/LibUnitWow/run.lua --no-toc
   The clients have LibChessTournament from Libs/. Without it, or with a
   LibMultiplayer that has no Tag or raw lane, the tests say they were skipped.
@@ -9,7 +9,8 @@
 
 local Test = require("test")
 local A = dofile("tests/addon_world.lua")
-for _, file in ipairs({ "Spectate.lua", "SpectatorWindow.lua", "Tournament.lua", "TournamentWindow.lua" }) do
+for _, file in ipairs({ "Spectate.lua", "SpectatorWindow.lua", "Tournament.lua", "TournamentWindow.lua",
+  "MiniBoard.lua", "ProctorGrid.lua" }) do
   Test.load(file)
 end
 -- SavedData.lua starts an hourly cleanup ticker when it loads.
@@ -27,6 +28,7 @@ local assertFalse = Test.assertFalse
 local advance, waitFor = A.advance, A.waitFor
 local noop = function() end
 
+A.extraGlobals.ChessSpectatorFrame = A.spectatorFrame
 A.extraFields.watchView = A.NIL
 A.extraFields.tournament = A.NIL
 A.extraFields.tourRemovers = A.NIL
@@ -38,10 +40,12 @@ A.extraFields.Sound = setmetatable({}, { __index = function() return noop end })
 local function asAddon(client, fn, db)
   A.withFields(DeltaChess.TournamentWindow, { frame = A.NIL }, function()
     A.withFields(DeltaChess.TournamentCreate, { frame = A.NIL, form = A.NIL }, function()
-      A.asAddon(client, function(out, saved)
-        fn(out, saved)
-        for _, remove in ipairs(DeltaChess.tourRemovers or {}) do remove() end
-      end, db)
+      A.withFields(DeltaChess.ProctorGrid, { frame = A.NIL, views = {}, page = 1, selected = A.NIL, cells = A.NIL }, function()
+        A.asAddon(client, function(out, saved)
+          fn(out, saved)
+          for _, remove in ipairs(DeltaChess.tourRemovers or {}) do remove() end
+        end, db)
+      end)
     end)
   end)
 end
@@ -169,7 +173,7 @@ local function click(button)
   button:GetScript("OnClick")(button)
 end
 
--- The shown button for a key among the window's buttons.
+-- The shown button for a key among the window's buttons or the grid's actions.
 local function buttonFor(buttons, key)
   for _, button in ipairs(buttons) do
     if button.key == key and button:IsShown() then return button end
@@ -178,6 +182,10 @@ end
 
 local function windowButton(key)
   return buttonFor(DeltaChess.TournamentWindow.frame.buttons, key)
+end
+
+local function gridAction(key)
+  return buttonFor(DeltaChess.ProctorGrid.frame.actions, key)
 end
 
 local function popupNamed(out, name)
@@ -764,5 +772,220 @@ test("Arena: the Berserk button shows only during your own first move", function
       assertEq(DeltaChess:BerserkTournamentGame(blackGame.id), false)
       assertEq(A.lastPrinted(out), "You can only berserk before your first move.")
     end)
+  end)
+end)
+
+-- The proctor grid ---------------------------------------------------------------------
+
+local function countViews(grid)
+  local n = 0
+  for _ in pairs(grid.views) do n = n + 1 end
+  return n
+end
+
+test("the proctor grid pages many boards, follows them, and makes no frames on refresh", function()
+  local org, players, all = people(18)
+  local tour = create(org, all, { format = "swiss", clock = "5+3", rounds = 3 })
+  register(tour, players, all)
+  assertTrue(tour:Start())
+  local recs = tour:Pairings(1)
+  assertEq(#recs, 9)
+  assertTrue(waitFor(all, function() return started(players, recs) end, 60), "every board started")
+  advance(all, 2)
+
+  asAddon(org, function()
+    DeltaChess:FollowTournament(tour)
+    DeltaChess:ShowTournament()
+    click(windowButton("grid"))
+    local grid = DeltaChess.ProctorGrid
+    local frame = grid.frame
+    assertTrue(frame:IsShown(), "the grid opened")
+    assertEq(frame.pageText:GetText(), "Page 1 of 2 · 9 boards")
+    assertEq(A.shownRows(frame.cells), 8)
+    assertFalse(frame.prevBtn:IsEnabled())
+    assertEq(countViews(grid), 8, "one watch per board shown")
+
+    local cell = frame.cells.rows[1]
+    assertEq(cell.label:GetText(), "Round 1, board 1")
+    assertEq(cell.bottomName:GetText(), DeltaChess:TournamentPlayerName(tour, recs[1].white))
+    assertEq(cell.topName:GetText(), DeltaChess:TournamentPlayerName(tour, recs[1].black))
+    assertEq(cell.bottomClock:GetText(), "05:00")
+    assertEq(cell.result:GetText(), "playing")
+    assertEq(cell.marker:GetText(), "")
+
+    -- Refreshing and paging reuse the cells and their boards.
+    local frames, textures = A.created.frames, A.created.Texture
+    for _ = 1, 20 do
+      grid:Refresh()
+      grid:Refresh(true)
+    end
+    click(frame.nextBtn)
+    assertEq(frame.pageText:GetText(), "Page 2 of 2 · 9 boards")
+    assertEq(A.shownRows(frame.cells), 1)
+    assertEq(frame.cells.rows[1].label:GetText(), "Round 1, board 9")
+    click(frame.prevBtn)
+    assertEq(countViews(grid), 9, "the board of page 2 is followed too")
+    for _ = 1, 10 do grid:Refresh() end
+    assertEq(A.created.frames, frames, "no new frames")
+    assertEq(A.created.Texture, textures, "no new textures")
+
+    -- A move reaches its board; a clock under 30 seconds is marked.
+    local white = gamesFor(players, recs[1].p)
+    assertFalse(cell.mini.lastMoveMarks[1]:IsShown())
+    white:Move("e2e4", { hostTime = 0.25, opponentTime = 5 })
+    advance(all, 2)
+    local view = grid.views[recs[1].p]
+    assertEq(view.ply, 1)
+    assertTrue(cell.mini.lastMoveMarks[1]:IsShown(), "the board shows the move")
+    assertTrue(cell.bottomClock:GetText():find("! 00:15", 1, true) ~= nil, cell.bottomClock:GetText())
+    assertTrue(cell.topClock:GetText():find("!", 1, true) == nil)
+
+    -- A player who left the lobby is marked.
+    local _, blackTwo = gamesFor(players, recs[2].p)
+    for _, client in ipairs(players) do
+      if client.chess.games[blackTwo.id] == blackTwo then
+        A.withFields(client.chess:Tournament(), { rejoinAt = math.huge }, function()
+          client.session:Leave()
+          advance(all, 3)
+          grid:Refresh()
+        end)
+      end
+    end
+    local name = DeltaChess:TournamentPlayerName(tour, recs[2].black)
+    assertEq(frame.cells.rows[2].marker:GetText(), "Not seated: " .. name)
+    assertEq(frame.cells.rows[2].topName:GetText(), name .. " (away)")
+
+    -- A click opens the board larger; closing that window keeps the grid's watch.
+    cell:GetScript("OnClick")()
+    assertTrue(ChessSpectatorFrame:IsShown() and ChessSpectatorFrame.view == view, "opened larger")
+    assertEq(ChessSpectatorFrame.TitleText:GetText(), string.format("Board 1: %s vs %s",
+      DeltaChess:TournamentPlayerName(tour, recs[1].white), DeltaChess:TournamentPlayerName(tour, recs[1].black)))
+    assertTrue(frame.actionLabel:GetText():find("^Round 1, board 1: ") ~= nil)
+    ChessSpectatorFrame.rightPanel.leaveButton:GetScript("OnClick")()
+    assertFalse(ChessSpectatorFrame:IsShown())
+    assertFalse(view.left, "the grid still follows the board")
+
+    -- Pause and resume the board.
+    click(gridAction("pause"))
+    advance(all, 2)
+    assertTrue(white.paused, "White's game is paused")
+    assertEq(cell.marker:GetText(), "Paused by you")
+    click(gridAction("resume"))
+    advance(all, 2)
+    assertFalse(white.paused)
+
+    -- Rule a board, then correct it.
+    grid:Select(recs[3].p)
+    click(gridAction("adjudicate:1-0"))
+    advance(all, 2)
+    assertEq(frame.cells.rows[3].result:GetText(), "1-0 ruled")
+    click(gridAction("correct:0-1"))
+    advance(all, 2)
+    assertEq(tour:Game(recs[3].p).result, "0-1")
+    assertEq(frame.cells.rows[3].result:GetText(), "0-1 corrected")
+    assertEq(gridAction("pause"), nil, "a decided game cannot be paused")
+    assertEq(gamesFor(players, recs[3].p), nil, "the players' games ended with the ruling")
+
+    -- Closing the grid ends its watches.
+    frame:Hide()
+    assertTrue(view.left)
+    assertEq(countViews(grid), 0)
+  end)
+end)
+
+test("results that disagree, a single report and a no-show reach the organizer as alerts", function()
+  local org, players, all = people(4)
+  local tour = create(org, all, { format = "swiss", clock = "5+3", rounds = 2, noShow = 60 })
+  register(tour, players, all)
+  assertTrue(tour:Start())
+  local recs = tour:Pairings(1)
+  assertTrue(waitFor(all, function() return started(players, recs) end), "round 1 started")
+
+  asAddon(org, function(out)
+    DeltaChess:FollowTournament(tour)
+    DeltaChess:ShowTournament()
+
+    -- Board 1: each player ends the game with a win for themselves.
+    local w1, b1 = gamesFor(players, recs[1].p)
+    w1:Finish("1-0", "mate")
+    b1:Finish("0-1", "mate")
+    assertTrue(waitFor(all, function() return #DeltaChess:TournamentAlerts() > 0 end), "no alert")
+    local alert = DeltaChess:TournamentAlerts()[1]
+    assertEq(alert.kind, "mismatch")
+    assertEq(alert.text, string.format("Round 1, board 1: the players disagree: %s says 1-0, %s says 0-1. Decide the result.",
+      DeltaChess:TournamentPlayerName(tour, recs[1].white), DeltaChess:TournamentPlayerName(tour, recs[1].black)))
+    assertTrue(A.printedLine(out, "Tournament alert:|r Round 1, board 1: the players disagree"), "printed")
+    local alertLine = DeltaChess.TournamentWindow.frame.alert
+    assertTrue(alertLine:IsShown(), "the alert line shows")
+    assertEq(alertLine.text:GetText(), "1 alert: " .. alert.text)
+
+    -- Board 2: White ends it and Black is gone without a word. After 90
+    -- seconds the one report counts, and the organizer hears so.
+    local w2, b2 = gamesFor(players, recs[2].p)
+    local gone
+    for _, client in ipairs(players) do
+      if client.chess.games[b2.id] == b2 then gone = client end
+    end
+    A.W.dropClient(gone)
+    local left = {}
+    for _, client in ipairs(all) do
+      if client ~= gone then left[#left + 1] = client end
+    end
+    w2:Finish("1-0", "mate")
+    assertTrue(waitFor(left, function() return tour:Game(recs[2].p).result ~= nil end, 120), "single report taken")
+    local alerts = DeltaChess:TournamentAlerts()
+    assertEq(#alerts, 2)
+    assertEq(alerts[1].kind, "single")
+    assertTrue(alerts[1].text:find("^Round 1, board 2: 1%-0 taken from .+'s report alone") ~= nil, alerts[1].text)
+
+    -- The alert line opens that board in the grid, which shows the alerts
+    -- and marks the cell.
+    alertLine:GetScript("OnClick")()
+    local grid = DeltaChess.ProctorGrid
+    assertEq(grid.selected, recs[2].p)
+    assertEq(grid.frame.alertText:GetText(), "2 alerts. " .. alerts[1].text)
+    assertEq(grid.frame.cells.rows[1].marker:GetText(), "Results disagree")
+
+    -- Ruling board 1 settles its alert.
+    grid:Select(recs[1].p)
+    click(gridAction("adjudicate:1-0"))
+    advance(left, 2)
+    alerts = DeltaChess:TournamentAlerts()
+    assertEq(#alerts, 1)
+    assertEq(alerts[1].kind, "single")
+    click(grid.frame.clearBtn)
+    assertEq(#DeltaChess:TournamentAlerts(), 0)
+    assertFalse(alertLine:IsShown())
+
+    -- Round 2: the player who left does not show. The one who came wins by
+    -- forfeit, and the organizer is told.
+    assertTrue(waitFor(left, function() return tour:Phase() == "between" end), "round 1 over")
+    click(windowButton("round"))
+    assertTrue(waitFor(left, function() return A.printedLine(out, "did not start in time") end, 150), "no no-show alert")
+    assertTrue(A.printedLine(out, "Decided by forfeit."), "forfeit")
+
+    -- The proctor's player actions: the no-show was withdrawn and comes back;
+    -- a player added by name gets a bye in the round under way.
+    local function rowAction(n)
+      DeltaChess.TournamentWindow:Refresh()
+      for _, row in ipairs(DeltaChess.TournamentWindow.frame.standings.pool.rows) do
+        if row:IsShown() and row.item.n == n then return row.action end
+      end
+    end
+    local goneN = tour:NumberOf(gone.session:Me())
+    local action = rowAction(goneN)
+    assertEq(action:GetText(), "Reinstate")
+    click(action)
+    assertFalse(DeltaChess:TournamentEntry(tour, goneN).withdrawn, "reinstated")
+    local addBox = DeltaChess.TournamentWindow.frame.addBox
+    addBox:SetText("Newcomer-Stormrage")
+    addBox:GetScript("OnEnterPressed")(addBox)
+    assertEq(addBox:GetText(), "", "added by name")
+    local added = tour:NumberOf("Newcomer-Stormrage")
+    action = rowAction(added)
+    assertEq(action:GetText(), "Bye")
+    click(action)
+    assertEq(tour:Byes(2)[1], added)
+    assertEq(rowAction(added):GetText(), "Withdraw")
   end)
 end)

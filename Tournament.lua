@@ -1,8 +1,9 @@
 -- Tournament.lua - Tournaments. LibChessMultiplayer runs the event through one
 -- lobby: registration, pairings, results, standings and the organizer's
 -- commands. This is the addon's side of it: joining or creating one, following
--- its events, what the tournament window shows and its games. The window is
--- TournamentWindow.lua.
+-- its events, what the tournament window shows, its games, the organizer's
+-- alerts and the summary at the end. The windows are TournamentWindow.lua and
+-- ProctorGrid.lua.
 
 local DeltaChess = LibStub("DeltaChess-1.0")
 
@@ -107,6 +108,16 @@ end
 -- Following a tournament
 --------------------------------------------------------------------------------
 
+-- What the addon keeps in ChessDB beside the library's own state: the
+-- organizer's alerts.
+function DeltaChess:TournamentMemory()
+    local id = self.tournament:Id()
+    if not self.db.tournament or self.db.tournament.id ~= id then
+        self.db.tournament = { id = id }
+    end
+    return self.db.tournament
+end
+
 -- The library's events, by name. Each handler runs with the addon as self.
 local EVENTS = {}
 
@@ -165,7 +176,10 @@ end
 function DeltaChess:ForgetTournament(keepShown)
     for _, remove in ipairs(self.tourRemovers or {}) do remove() end
     self.tourRemovers = nil
-    if not keepShown then self.tournament = nil end
+    if self.tournament and not keepShown then
+        self.db.tournament = nil
+        self.tournament = nil
+    end
     self:RefreshTournamentViews()
 end
 
@@ -184,6 +198,7 @@ end
 function DeltaChess:RefreshTournamentViews()
     self:RefreshTournamentList()
     self.TournamentWindow:Refresh()
+    self.ProctorGrid:Refresh()
 end
 
 function DeltaChess:ShowTournament()
@@ -280,6 +295,7 @@ function DeltaChess:TournamentButtons(tour)
         elseif phase == "between" then
             add("round", "Start round " .. (tour:Round() + 1))
         end
+        if phase ~= "waiting" then add("grid", "Proctor grid") end
         if phase ~= "done" then add("end", "End tournament") end
         add("leave", phase == "done" and "Close lobby" or "Cancel tournament")
     else
@@ -311,6 +327,8 @@ function DeltaChess:TournamentButton(key)
         if not ok then self:Print(Red(NOT_STARTED[why] or "That did not work.")) end
     elseif key == "end" then
         StaticPopup_Show("CHESS_TOURNAMENT_END")
+    elseif key == "grid" then
+        self:ShowProctorGrid()
     elseif key == "pause" or key == "resume" then
         if key == "pause" then tour:Pause() else tour:Resume() end
         self:Print(key == "pause" and "Pausing..." or "Resuming...")
@@ -358,6 +376,12 @@ function DeltaChess:TournamentResultText(rec)
     if rec.void then return "called off" end
     if rec.started then return rec.paused and "paused" or "playing" end
     return "not started"
+end
+
+--- "Round 2, board 3" in Swiss, "Board 3" in Arena.
+function DeltaChess:TournamentBoardName(tour, rec)
+    if rec.r then return string.format("Round %d, board %d", rec.r, rec.b) end
+    return "Board " .. rec.b
 end
 
 --- The number of Swiss rounds. A player's copy learns it from a state, which
@@ -530,6 +554,20 @@ function DeltaChess:TournamentView(tour)
         }
     end
 
+    -- The organizer acts on a player from their row, and a click on a game
+    -- opens it in the proctor grid.
+    if view.organizer and not view.gone and view.phase ~= "done" then
+        for _, list in ipairs({ view.roster, view.standings }) do
+            for _, row in ipairs(list) do
+                local key, label = self:PlayerAction(tour, byN[row.n])
+                row.action = { label = label, fn = function() self:RunPlayerAction(row.n, key) end }
+            end
+        end
+        for _, row in ipairs(view.pairings) do
+            if row.p then row.onClick = function() self:ShowProctorGrid(row.p) end end
+        end
+    end
+
     view.status = StatusLine(self, tour, view)
     view.mine = MyLine(self, tour, view)
     view.buttons = self:TournamentButtons(tour)
@@ -621,4 +659,173 @@ function DeltaChess:ReturnToTournament(gameId)
     local frame = self.UI.activeFrame
     if frame and frame.gameId == gameId then frame:Hide() end
     self:ShowTournament()
+end
+
+--------------------------------------------------------------------------------
+-- Proctoring (organizer)
+--------------------------------------------------------------------------------
+
+--- The organizer's alerts that are still open, newest first, kept in ChessDB
+-- with the tournament so they survive a reload.
+function DeltaChess:TournamentAlerts()
+    local list = {}
+    for _, alert in ipairs(self.tournament and self:TournamentMemory().alerts or {}) do
+        if not alert.resolved then table.insert(list, 1, alert) end
+    end
+    return list
+end
+
+local function AddAlert(self, kind, rec, text)
+    local saved = self:TournamentMemory()
+    saved.alerts = saved.alerts or {}
+    for _, alert in ipairs(saved.alerts) do
+        if alert.p == rec.p and alert.kind == kind and not alert.resolved then
+            alert.text = text
+            return
+        end
+    end
+    table.insert(saved.alerts, { kind = kind, p = rec.p, text = text })
+    self:Print("|cFFFF8000Tournament alert:|r " .. text)
+    self.Sound:PlayChallengeReceived()
+end
+
+--- Close the alerts of one game the proctor has settled, or of all games.
+function DeltaChess:ResolveTournamentAlerts(p)
+    for _, alert in ipairs(self:TournamentMemory().alerts or {}) do
+        if p == nil or alert.p == p then alert.resolved = true end
+    end
+end
+
+EVENTS.mismatch = function(self, tour, rec, reports)
+    local said = {}
+    for _, n in ipairs({ rec.white, rec.black }) do
+        local report = reports[n]
+        if report then
+            said[#said + 1] = string.format("%s says %s", self:TournamentPlayerName(tour, n),
+                report.result == "?" and "it is still being played" or RESULT_TEXT[report.result])
+        end
+    end
+    AddAlert(self, "mismatch", rec, string.format("%s: the players disagree: %s. Decide the result.",
+        self:TournamentBoardName(tour, rec), table.concat(said, ", ")))
+end
+
+EVENTS.noshow = function(self, tour, rec, absent)
+    local names = {}
+    for _, n in ipairs(absent) do names[#names + 1] = self:TournamentPlayerName(tour, n) end
+    local text = string.format("%s did not start in time. Missing: %s.", self:TournamentBoardName(tour, rec),
+        table.concat(names, ", "))
+    if tour:Format() == "arena" then
+        text = text .. " The missing players are paused."
+    elseif rec.result then
+        text = text .. " Decided by forfeit."
+    else
+        text = text .. " Decide the game."
+    end
+    AddAlert(self, "noshow", rec, text)
+    if rec.result then self:ResolveTournamentAlerts(rec.p) end
+end
+
+EVENTS.result = function(self, tour, rec)
+    if not tour:IsOrganizer() then return end
+    local settled = HasFlag(rec.flags, FLAG.CORRECTED) or HasFlag(rec.flags, FLAG.ADJUDICATED)
+    if settled or HasFlag(rec.flags, FLAG.FORFEIT) or not rec.mismatch then
+        self:ResolveTournamentAlerts(rec.p)
+    end
+    if HasFlag(rec.flags, FLAG.SINGLE) and not settled then
+        local reporter = next(tour:Reports(rec.p))
+        AddAlert(self, "single", rec, string.format("%s: %s taken from %s's report alone, after 90 seconds without the other.",
+            self:TournamentBoardName(tour, rec), RESULT_TEXT[rec.result], self:TournamentPlayerName(tour, reporter)))
+    end
+end
+
+local RESULTS = { "1-0", "1/2-1/2", "0-1" }
+
+--- The proctor's actions for one game: { key, label }, in order.
+function DeltaChess:ProctorActions(tour, rec)
+    local list = {}
+    local function add(key, label) list[#list + 1] = { key = key, label = label } end
+    if rec.void then return list end
+    if not rec.result then
+        add(rec.paused and "resume" or "pause", rec.paused and "Resume board" or "Pause board")
+        for _, result in ipairs(RESULTS) do add("adjudicate:" .. result, "Rule " .. RESULT_TEXT[result]) end
+        add("forfeit:white", "White no-show")
+        add("forfeit:black", "Black no-show")
+    else
+        for _, result in ipairs(RESULTS) do
+            if result ~= rec.result then add("correct:" .. result, "Correct to " .. RESULT_TEXT[result]) end
+        end
+    end
+    if not self:TournamentEntry(tour, rec.white).withdrawn then add("withdraw:white", "Withdraw White") end
+    if not self:TournamentEntry(tour, rec.black).withdrawn then add("withdraw:black", "Withdraw Black") end
+    return list
+end
+
+--- Carry out one of ProctorActions.
+function DeltaChess:RunProctorAction(p, key)
+    local tour = self.chess:Tournament()
+    local rec = tour:Game(p)
+    local what, arg = key:match("^(%a+):?(.*)$")
+    local board = self:TournamentBoardName(tour, rec)
+    local n = arg == "black" and rec.black or rec.white
+    local ok, done
+    if what == "pause" then
+        ok, done = tour:PauseBoard(p), board .. " paused."
+    elseif what == "resume" then
+        ok, done = tour:ResumeBoard(p), board .. " resumed."
+    elseif what == "adjudicate" then
+        ok, done = tour:Adjudicate(p, arg), string.format("%s ruled %s.", board, RESULT_TEXT[arg])
+    elseif what == "correct" then
+        ok, done = tour:Correct(p, arg), string.format("%s corrected to %s.", board, RESULT_TEXT[arg])
+    elseif what == "forfeit" then
+        ok, done = tour:Forfeit(p, n), string.format("%s: %s forfeits.", board, self:TournamentPlayerName(tour, n))
+    elseif what == "withdraw" then
+        ok, done = tour:Withdraw(n), self:TournamentPlayerName(tour, n) .. " is withdrawn."
+    end
+    if ok and (what == "adjudicate" or what == "correct" or what == "forfeit") then self:ResolveTournamentAlerts(p) end
+    self:Print(ok and done or Red("That did not work for " .. board .. "."))
+    self:SaveChessSession()
+    self:RefreshTournamentViews()
+end
+
+--- The organizer's action on a player's entry: "withdraw", "reinstate" or,
+-- for a Swiss player left out of the round under way, such as a late entry,
+-- "bye". Also returns the button's label.
+function DeltaChess:PlayerAction(tour, pl)
+    if pl.withdrawn then return "reinstate", "Reinstate" end
+    if tour:Format() == "swiss" and tour:Phase() == "round" then
+        local r = tour:Round()
+        local paired = Contains(tour:Byes(r), pl.n)
+        for _, rec in ipairs(tour:Pairings(r)) do
+            paired = paired or rec.white == pl.n or rec.black == pl.n
+        end
+        if not paired then return "bye", "Bye" end
+    end
+    return "withdraw", "Withdraw"
+end
+
+function DeltaChess:RunPlayerAction(n, action)
+    local tour = self.chess:Tournament()
+    local name = self:TournamentPlayerName(tour, n)
+    local ok, done
+    if action == "withdraw" then
+        ok, done = tour:Withdraw(n), name .. " is withdrawn."
+    elseif action == "reinstate" then
+        ok, done = tour:Reinstate(n), name .. " is back in the tournament."
+    elseif action == "bye" then
+        ok, done = tour:Bye(n), string.format("%s gets a bye in round %d.", name, tour:Round())
+    end
+    self:Print(ok and done or Red("That did not work for " .. name .. "."))
+    self:SaveChessSession()
+    self:RefreshTournamentViews()
+end
+
+--- The proctor adds a player by name, seated or not yet.
+function DeltaChess:ProctorAddPlayer(name)
+    name = Trimmed(name)
+    if not name then return nil end
+    local n = self.chess:Tournament():AddPlayer(name)
+    self:Print(n and string.format("%s is entry #%d.", name, n) or Red("Could not add " .. name .. "."))
+    self:SaveChessSession()
+    self:RefreshTournamentViews()
+    return n
 end

@@ -1,7 +1,7 @@
 -- Tournament.lua - Tournaments. LibChessMultiplayer runs the event through one
 -- lobby: registration, pairings, results, standings and the organizer's
 -- commands. This is the addon's side of it: joining or creating one, following
--- its events and what the tournament window shows. The window is
+-- its events, what the tournament window shows and its games. The window is
 -- TournamentWindow.lua.
 
 local DeltaChess = LibStub("DeltaChess-1.0")
@@ -534,4 +534,91 @@ function DeltaChess:TournamentView(tour)
     view.mine = MyLine(self, tour, view)
     view.buttons = self:TournamentButtons(tour)
     return view
+end
+
+--------------------------------------------------------------------------------
+-- Tournament games
+--------------------------------------------------------------------------------
+
+-- A tournament game is an ordinary network game with game.tour = { id, p, b }.
+-- The library challenges and accepts it by itself; the addon opens its board
+-- window without a popup and leaves out pause, PGN export, the threefold
+-- draw auto-accept and the spectator controls.
+
+--- A tournament challenge that reached the addon: accept it if it is this
+-- player's pairing, decline it otherwise. Never a popup.
+function DeltaChess:AnswerTournamentChallenge(offer)
+    local tour, info = self.chess:Tournament(), offer.tour
+    local rec = tour and tour:Id() == info.id and tour:Role() == "player" and tour:Game(info.p)
+    if rec and rec.black == tour:Me() and rec.b == info.b and not rec.result and not rec.void then
+        offer:Accept({})
+    else
+        offer:Decline()
+    end
+end
+
+--- True for the board of a tournament game, also once it is in the history.
+function DeltaChess:IsTournamentBoard(board)
+    return board:GetGameMeta("tournament") ~= nil
+end
+
+--- Note on a new board which tournament game it is, and say so.
+function DeltaChess:MarkTournamentBoard(board, game)
+    board:SetGameMeta("tournament", { id = game.tour.id, p = game.tour.p, b = game.tour.b })
+    self:Print(string.format("Tournament game on board %d: you play %s against %s.", game.tour.b,
+        game.color == "white" and "White" or "Black", game.player:DisplayName()))
+end
+
+--- What the game window shows for a tournament game: { info, berserk }, or
+-- nil for any other game.
+function DeltaChess:TournamentGameState(gameId)
+    local game = self:NetworkGame(gameId)
+    if not game or not game.tour then return nil end
+    local tour = self.chess:Tournament()
+    local ours = tour ~= nil and tour:Id() == game.tour.id
+    local text = string.format("Tournament game, board %d", game.tour.b)
+    if ours and tour:Format() == "swiss" then
+        text = string.format("Tournament round %d, board %d", math.floor(game.tour.p / 128), game.tour.b)
+    elseif ours then
+        text = "Arena, board " .. game.tour.b
+    end
+    local berserked = game.berserk and game.berserk[game.color]
+    if berserked then text = text .. " · Berserk" end
+    -- Arena only, when the organizer allows it, until your own first move.
+    local firstMove = game.color == "white" and (game.ply or 0) == 0 or (game.ply or 0) <= 1
+    local berserk = ours and tour:Format() == "arena" and tour.berserk and not game.over and not berserked and firstMove
+    return { info = text, berserk = berserk }
+end
+
+--- Halve your own clock and drop its increment, before your first move.
+function DeltaChess:BerserkTournamentGame(gameId)
+    if not self.chess:Tournament():Berserk(self:NetworkGame(gameId)) then
+        self:Print("You can only berserk before your first move.")
+        return false
+    end
+    self:SaveChessSession()
+    return true
+end
+
+-- Either side berserked. The library has halved game.clock; the board's clock
+-- for that side follows, with no increment.
+EVENTS.berserk = function(self, tour, game, color)
+    local board = DeltaChess.GetBoard(game.id)
+    if board and game.clock then
+        local hostColor = self:HostColor(game)
+        local minutes = color == hostColor and game.clock.hostTime or game.clock.opponentTime
+        board:SetClock(color, minutes * 60)
+        board:SetIncrement(color, 0)
+    end
+    self:Print(color == game.color and "Berserk! Your clock is halved and has no increment."
+        or "Your opponent went berserk: their clock is halved.")
+    local frame = self.UI.activeFrame
+    if frame and frame.gameId == game.id then self.UI:UpdateBoard(frame) end
+end
+
+--- A tournament game ended: close its board window and show the tournament.
+function DeltaChess:ReturnToTournament(gameId)
+    local frame = self.UI.activeFrame
+    if frame and frame.gameId == gameId then frame:Hide() end
+    self:ShowTournament()
 end

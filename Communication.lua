@@ -254,6 +254,10 @@ function DeltaChess:ApplyNetworkResult(game, result, reason)
         return
     end
     local active = DeltaChess.GetBoard(game.id)
+    if active and game.tour and (reason == "adjudicated" or reason == "forfeit") then
+        -- Decided by the tournament organizer, not on the board.
+        active:SetGameMeta("tournamentRuling", { result = result, reason = reason })
+    end
     if active and not active:IsEnded() then
         local loser = result == "1-0" and COLOR.BLACK or COLOR.WHITE
         if reason == "flag" or reason == "timeout" then
@@ -433,7 +437,9 @@ function DeltaChess:StartNetworkGame(game)
     end
     DeltaChess.StoreBoard(game.id, board)
     self.netGames[game.id] = game
-    if game.isHost then
+    if game.tour then
+        self:MarkTournamentBoard(board, game)
+    elseif game.isHost then
         self:Print(opponent .. " accepted your challenge!")
     end
     DeltaChess.Sound:PlayChallengeAccepted()
@@ -442,6 +448,13 @@ end
 
 function DeltaChess:BindChess(chess)
     chess:OnChallenge(function(offer)
+        -- A tournament game starts by itself: no do-not-disturb, no popup.
+        -- The library accepts the pairings it knows before this handler;
+        -- this covers any tournament challenge that reaches it.
+        if offer.tour then
+            self:AnswerTournamentChallenge(offer)
+            return
+        end
         if self.db and self.db.settings and self.db.settings.dnd then
             offer:Decline()
             return
@@ -497,7 +510,8 @@ function DeltaChess:BindNetworkGame(game)
             offer:Decline()
             return
         end
-        if board:IsThreefoldRepetitionDrawPossible() then
+        -- Not in a tournament: it would clash with the Arena's early-draw rule.
+        if not game.tour and board:IsThreefoldRepetitionDrawPossible() then
             offer:Accept()
             return
         end

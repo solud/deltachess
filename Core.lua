@@ -801,10 +801,20 @@ function DeltaChess:RefreshMainMenuContent()
                 DeltaChess:ShowPGNWindow(board)
             end)
 
+            -- Only the organizer pauses and resumes a tournament game, and
+            -- its PGN waits for the end.
+            local tournamentLive = (isActive or isPaused) and self:IsTournamentBoard(board)
+
             if isActive or isPaused then
                 local isHumanWindowHidden = not isVsComputer and not windowShown
                 local btnText, btnAction
-                if isPaused and not isVsComputer then
+                if tournamentLive then
+                    btnText = "Open"
+                    btnAction = function()
+                        self.frames.mainMenu:Hide()
+                        DeltaChess:ShowChessBoard(gameId)
+                    end
+                elseif isPaused and not isVsComputer then
                     btnText = "Resume"
                     btnAction = function()
                         self.frames.mainMenu:Hide()
@@ -828,7 +838,7 @@ function DeltaChess:RefreshMainMenuContent()
                 entry.replayBtn:Hide()
                 entry.resumeBtn:Show()
                 entry.resignBtn:Show()
-                pgnBtn:Show()
+                pgnBtn:SetShown(not tournamentLive)
                 entry.resumeBtn:SetText(btnText)
                 entry.resumeBtn:SetScript("OnClick", btnAction)
                 entry.resignBtn:SetScript("OnClick", function()

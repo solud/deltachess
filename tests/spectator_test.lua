@@ -9,6 +9,7 @@ local Test = require("test")
 local A = dofile("tests/addon_world.lua")
 Test.load("Spectate.lua")
 Test.load("SpectatorWindow.lua")
+Test.load("Tournament.lua")
 
 local DeltaChess = A.DeltaChess
 local assertEq = Test.assertEq
@@ -25,7 +26,8 @@ end
 local function gameWindow(gameId)
   local panel = A.widget({ "askButton", "offButton", "listToggle", "names" })
   panel.listToggle.label = A.widget()
-  local frame = { gameId = gameId, rightPanel = { spectatorPanel = panel }, historyBg = A.widget(), historyBaseHeight = 440 }
+  local rightPanel = { spectatorPanel = panel, tournamentPanel = A.widget({ "info", "berserkButton" }) }
+  local frame = { gameId = gameId, rightPanel = rightPanel, historyBg = A.widget(), historyBaseHeight = 440 }
   DeltaChess.UI:WireSpectatorPanel(frame)
   return frame, panel
 end

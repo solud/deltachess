@@ -22,6 +22,7 @@ Test.load("EngineBridge.lua")
 Test.load("Core.lua")
 Test.load("MainMenu.lua")
 Test.load("UI.lua")
+Test.load("Tournament.lua")
 
 local DeltaChess = LibStub("DeltaChess-1.0")
 local Framework = LibStub("DeltachessFramework-1.0")

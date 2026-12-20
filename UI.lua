@@ -1371,6 +1371,7 @@ function DeltaChess.UI:WireBoardFrame(frame)
     frame.drawButton = frame.rightPanel.drawButton
     frame.closeButton = frame.rightPanel.closeButton
     self:WireSpectatorPanel(frame)
+    self:WireTournamentPanel(frame)
 
     if frame.waitingOverlay and frame.waitingOverlay.bg then
         frame.waitingOverlay.bg:SetColorTexture(0, 0, 0, 0.5)
@@ -1768,8 +1769,18 @@ function DeltaChess.UI:UpdateBoard(frame)
     local white = board:GetWhitePlayerName()
     local black = board:GetBlackPlayerName()
     
+    -- A tournament game has no pause: only the organizer pauses a board.
+    -- The button opens the tournament window instead.
+    local tournamentGame = DeltaChess:IsTournamentBoard(board)
+    if frame.closeButton and tournamentGame then
+        frame.closeButton:SetText("Tournament")
+        frame.closeButton:SetScript("OnClick", function()
+            DeltaChess:ShowTournament()
+        end)
+    end
+
     -- Update Pause/Unpause button state for human games (skip when game has ended)
-    if frame.closeButton and not isVsComputer and not board:IsEnded() then
+    if frame.closeButton and not isVsComputer and not tournamentGame and not board:IsEnded() then
         if board:IsPaused() then
             frame.closeButton:SetText("Unpause")
             frame.closeButton:Enable()
@@ -1937,7 +1948,9 @@ function DeltaChess.UI:UpdateBoard(frame)
         end
         if frame.closeButton and not actionBlocked then
             frame.closeButton:Enable()
-            if isVsComputer then
+            if tournamentGame then
+                -- Set above: it opens the tournament window.
+            elseif isVsComputer then
                 frame.closeButton:SetText("Pause")
                 -- OnHide decides whether to pause now or after the computer moves.
                 frame.closeButton:SetScript("OnClick", function()
@@ -2014,9 +2027,11 @@ end
 function DeltaChess.UI:UpdateSpectatorPanel(frame)
     local panel = frame.spectatorPanel
     local game = DeltaChess:NetworkGame(frame.gameId)
-    if not game then
+    -- A tournament game always feeds the tournament lobby, so it has no
+    -- spectator controls; its own panel sits there.
+    if not game or game.tour then
         panel:Hide()
-        frame.historyBg:SetHeight(frame.historyBaseHeight)
+        frame.historyBg:SetHeight(frame.historyBaseHeight - self:UpdateTournamentPanel(frame))
         return
     end
 
@@ -2052,6 +2067,40 @@ function DeltaChess.UI:UpdateSpectatorPanel(frame)
     panel:SetHeight(height)
     panel:Show()
     frame.historyBg:SetHeight(frame.historyBaseHeight - height - 6)
+end
+
+--------------------------------------------------------------------------------
+-- TOURNAMENT GAMES (game window)
+--------------------------------------------------------------------------------
+
+local TOURNAMENT_PANEL_HEIGHT = 44
+
+function DeltaChess.UI:WireTournamentPanel(frame)
+    local button = frame.rightPanel.tournamentPanel.berserkButton
+    button:SetScript("OnClick", function()
+        DeltaChess:BerserkTournamentGame(frame.gameId)
+    end)
+    button:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Berserk")
+        GameTooltip:AddLine("Halve your own clock and drop its increment. A win then scores one extra point, if the game reaches move 7.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+end
+
+--- The round and board of a tournament game, and the Berserk button.
+-- Returns the height it takes from the move list.
+function DeltaChess.UI:UpdateTournamentPanel(frame)
+    local panel = frame.rightPanel.tournamentPanel
+    local state = DeltaChess:TournamentGameState(frame.gameId)
+    panel:SetShown(state ~= nil)
+    if not state then return 0 end
+    panel.info:SetText(state.info)
+    panel.berserkButton:SetShown(state.berserk)
+    return TOURNAMENT_PANEL_HEIGHT + 6
 end
 
 -- Show/hide waiting overlay when waiting for ACK
@@ -2839,6 +2888,11 @@ function DeltaChess.UI:ShowGameEnd(gameId, frame)
     elseif reason == Constants.REASON_TIMEOUT then
         resultText = (loserName or "Someone") .. " ran out of time. " .. (winnerName or "Someone") .. " wins!"
     end
+    local ruling = board:GetGameMeta("tournamentRuling")
+    if ruling then
+        resultText = string.format("Decided by %s: %s.", ruling.reason == "forfeit" and "a forfeit" or "the organizer",
+            ruling.result)
+    end
     
     -- Play game end sound
     DeltaChess.Sound:PlayGameEndSound(board)
@@ -2848,6 +2902,14 @@ function DeltaChess.UI:ShowGameEnd(gameId, frame)
     if boardToSave then
         boardToSave:SetEndTime(DeltaChessFramework.Util.TimeNow())
         DeltaChess:SaveGameToHistory(boardToSave)
+    end
+
+    -- A tournament game goes back to the tournament window, without a popup
+    -- in the way of the next pairing.
+    if DeltaChess:IsTournamentBoard(board) then
+        DeltaChess:Print(resultText ~= "" and resultText or "The game is over.")
+        DeltaChess:ReturnToTournament(gameId)
+        return
     end
 
     DeltaChess.UI:ShowGamePopup(board, "CHESS_GAME_END", resultText)

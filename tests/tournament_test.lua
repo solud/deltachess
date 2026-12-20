@@ -1,6 +1,7 @@
 --[[
   Tournament tests: the Tournaments list, joining, the create panel, the
-  tournament window for organizer, players and watchers.
+  tournament window for organizer, players and watchers, tournament games
+  in the game window.
   Run with: lua5.1 Libs/LibUnitWow/run.lua --no-toc
   The clients have LibChessTournament from Libs/. Without it, or with a
   LibMultiplayer that has no Tag or raw lane, the tests say they were skipped.
@@ -24,11 +25,13 @@ local assertEq = Test.assertEq
 local assertTrue = Test.assertTrue
 local assertFalse = Test.assertFalse
 local advance, waitFor = A.advance, A.waitFor
+local noop = function() end
 
 A.extraFields.watchView = A.NIL
 A.extraFields.tournament = A.NIL
 A.extraFields.tourRemovers = A.NIL
 A.extraFields.poolSince = A.NIL
+A.extraFields.Sound = setmetatable({}, { __index = function() return noop end })
 
 -- The addon bound to a client, with its tournament windows made afresh.
 -- Afterwards it no longer hears the tournament, as if that client were gone.
@@ -577,5 +580,189 @@ test("Arena: the countdown, waiting in the pool, pause and resume, and streak fl
     local top = rowTexts(DeltaChess.TournamentWindow.frame.standings)[1]
     assertTrue(top:find("Spell_Fire_Flamebolt", 1, true) ~= nil, top)
     assertTrue(top:find("|4|W 2  G 2$") ~= nil, top)
+  end)
+end)
+
+-- Tournament games ---------------------------------------------------------------------
+
+-- What a game needs that the tests do not load: the board window and the
+-- local name. The board windows opened are listed in out.opened.
+local function playing(client, out, fn)
+  out.opened = {}
+  A.withFields(DeltaChess, {
+    ShowChessBoard = function(_, id) table.insert(out.opened, id) end,
+    GetLocalPlayerInfo = function() return client.unit, client.unit end,
+    NotifyItIsYourTurn = noop,
+  }, fn)
+end
+
+local function myNetGame()
+  for _, game in pairs(DeltaChess.netGames) do
+    if game.tour and not game.over then return game end
+  end
+end
+
+-- The game window's right panel, as Windows.xml declares it.
+local function gameWindow(gameId)
+  local rightPanel = {
+    spectatorPanel = A.widget({ "askButton", "offButton", "listToggle", "names" }),
+    tournamentPanel = A.widget({ "info", "berserkButton" }),
+  }
+  local frame = { gameId = gameId, rightPanel = rightPanel, historyBg = A.widget(), historyBaseHeight = 440 }
+  DeltaChess.UI:WireSpectatorPanel(frame)
+  DeltaChess.UI:WireTournamentPanel(frame)
+  return frame, rightPanel.tournamentPanel
+end
+
+test("a Swiss event: games open without a popup, with the tournament rules, and standings follow", function()
+  local org, players, all = people(4)
+  local tour = create(org, all, { format = "swiss", clock = "5+3", rounds = 2, roundDelay = 5 })
+  register(tour, players, all)
+  assertTrue(tour:Start())
+  -- The addon plays Black on board 1.
+  local rec = tour:Pairings(1)[1]
+  local me, opponentClient = playerOf(players, rec.black), playerOf(players, rec.white)
+
+  asAddon(me, function(out, db)
+    playing(me, out, function()
+      db.settings.dnd = true
+      DeltaChess:BindChess(me.chess)
+      DeltaChess:FollowTournament(me.chess:Tournament())
+      assertTrue(waitFor(all, function() return myNetGame() ~= nil end), "my game started")
+      local game = myNetGame()
+      assertEq(#out.popups, 0, "no challenge popup, even with do-not-disturb on")
+      assertEq(out.opened[1], game.id, "the board window opened by itself")
+      assertTrue(A.printedLine(out, "Tournament game on board 1: you play Black against"))
+      local board = DeltaChess.GetBoard(game.id)
+      assertEq(board:GetGameMeta("ranked"), false, "tournament games are not rated")
+
+      -- A tournament challenge that reaches the addon is answered before
+      -- do-not-disturb and the popup: this player's pairing is accepted,
+      -- anything else declined.
+      local answers = {}
+      local function offer(p, b)
+        return {
+          tour = { id = tour:Id(), p = p, b = b },
+          Accept = function() table.insert(answers, "accept") end,
+          Decline = function() table.insert(answers, "decline") end,
+        }
+      end
+      me.chess.onChallenge(offer(rec.p, rec.b))
+      me.chess.onChallenge(offer(rec.p + 1, rec.b))
+      assertEq(table.concat(answers, " "), "accept decline")
+      assertEq(#out.popups, 0)
+
+      -- The tournament line instead of the spectator controls, and no berserk in a Swiss.
+      local frame, panel = gameWindow(game.id)
+      DeltaChess.UI:UpdateSpectatorPanel(frame)
+      assertFalse(frame.rightPanel.spectatorPanel:IsShown())
+      assertTrue(panel:IsShown())
+      assertEq(panel.info:GetText(), "Tournament round 1, board 1")
+      assertFalse(panel.berserkButton:IsShown())
+
+      -- A threefold repetition does not accept a draw offer by itself.
+      local theirs = gamesFor({ opponentClient }, rec.p)
+      for i, uci in ipairs({ "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8" }) do
+        if i % 2 == 1 then
+          local ok
+          theirs:Move(uci, nil, function(got) ok = got end)
+          assertTrue(waitFor(all, function() return ok ~= nil end, 10) and ok, uci)
+        else
+          assertTrue(DeltaChess:SendMove(game.id, uci), uci)
+          assertTrue(waitFor(all, function() return game.ply == i end, 10), uci)
+        end
+        advance(all, 0.5)
+      end
+      assertTrue(board:IsThreefoldRepetitionDrawPossible(), "the start position came back three times")
+      theirs:OfferDraw()
+      advance(all, 2)
+      assertFalse(game.over, "not accepted by itself")
+      assertTrue(popupNamed(out, "CHESS_DRAW_OFFER") ~= nil, "the player is asked")
+      DeltaChess:DeclineDraw(game.id)
+      advance(all, 2)
+
+      -- The game ends: back to the tournament window, no end popup.
+      theirs:Resign()
+      advance(all, 3)
+      assertTrue(game.over)
+      assertEq(popupNamed(out, "CHESS_GAME_END"), nil)
+      assertTrue(DeltaChess.TournamentWindow.frame:IsShown(), "back to the tournament window")
+      assertTrue(db.history[game.id] ~= nil, "the game is in the history")
+
+      -- The other board ends too; standings follow the results.
+      local white, black = gamesFor(players, tour:Pairings(1)[2].p)
+      finish(all, white, black, "draw")
+      assertTrue(waitFor(all, function() return me.chess:Tournament():Phase() == "between" end), "round 1 over")
+      local frameT = DeltaChess.TournamentWindow.frame
+      local rows = rowTexts(frameT.standings)
+      assertEq(#rows, 4)
+      assertTrue(rows[1]:find("|" .. DeltaChess:TournamentPlayerName(tour, rec.black) .. "|1|", 1, true) ~= nil, rows[1])
+      assertTrue(rows[4]:find("|0|", 1, true) ~= nil, rows[4])
+      assertEq(frameT.status:GetText(), "Round 1 of 2 is over. Waiting for round 2.")
+
+      -- Round 2 starts by itself after the delay; that game opens too.
+      assertTrue(waitFor(all, function() return myNetGame() ~= nil and myNetGame() ~= game end), "round 2 game")
+      assertEq(#out.opened, 2)
+      assertEq(#out.popups, 1, "still only the draw offer")
+    end)
+  end)
+end)
+
+test("Arena: the Berserk button shows only during your own first move", function()
+  local org, players, all = people(2)
+  local tour = create(org, all, { format = "arena", clock = "3+0", duration = 30, berserk = true })
+  register(tour, players, all)
+  assertTrue(tour:Start())
+  assertTrue(waitFor(all, function() return #tour:Pairings() == 1 and started(players, tour:Pairings()) end),
+    "the game started")
+  local rec = tour:Pairings()[1]
+  local whiteGame, blackGame = gamesFor(players, rec.p)
+  local whiteClient, blackClient = playerOf(players, rec.white), playerOf(players, rec.black)
+
+  asAddon(whiteClient, function(out)
+    playing(whiteClient, out, function()
+      DeltaChess:FollowTournament(whiteClient.chess:Tournament())
+      DeltaChess:BindNetworkGame(whiteGame)
+      DeltaChess:StartNetworkGame(whiteGame)
+      local board = DeltaChess.GetBoard(whiteGame.id)
+      assertEq(board:GetClock("white"), 180)
+      local frame, panel = gameWindow(whiteGame.id)
+      assertTrue(DeltaChess.UI:UpdateTournamentPanel(frame) > 0, "the panel takes room from the move list")
+      assertEq(panel.info:GetText(), "Arena, board 1")
+      assertTrue(panel.berserkButton:IsShown(), "before White's first move")
+
+      click(panel.berserkButton)
+      assertEq(A.lastPrinted(out), "Berserk! Your clock is halved and has no increment.")
+      assertEq(board:GetClock("white"), 90)
+      assertEq(board:GetIncrement("white"), 0)
+      assertEq(board:GetClock("black"), 180, "only your own clock")
+      DeltaChess.UI:UpdateTournamentPanel(frame)
+      assertFalse(panel.berserkButton:IsShown(), "once is enough")
+      assertEq(panel.info:GetText(), "Arena, board 1 · Berserk")
+      assertTrue(DeltaChess:SendMove(whiteGame.id, "e2e4"))
+      assertTrue(waitFor(all, function() return blackGame.ply == 1 and not whiteGame.moveAnswer end, 10))
+    end)
+  end)
+  assertTrue(blackGame.berserk and blackGame.berserk.white, "Black heard of White's berserk")
+  -- White's handlers belonged to the addon bound a moment ago; from here the
+  -- library answers for White.
+  whiteGame:OnMove(function(move) move:Accept() end)
+
+  -- Black can still berserk until its own first move, and not after.
+  asAddon(blackClient, function(out)
+    playing(blackClient, out, function()
+      DeltaChess:FollowTournament(blackClient.chess:Tournament())
+      DeltaChess:BindNetworkGame(blackGame)
+      DeltaChess:StartNetworkGame(blackGame)
+      local frame, panel = gameWindow(blackGame.id)
+      DeltaChess.UI:UpdateTournamentPanel(frame)
+      assertTrue(panel.berserkButton:IsShown(), "Black's first move is still to come")
+      blackGame:Move("e7e5")
+      assertTrue(waitFor(all, function() return blackGame.ply == 2 end, 10))
+      DeltaChess.UI:UpdateTournamentPanel(frame)
+      assertFalse(panel.berserkButton:IsShown(), "gone after Black's first move")
+      assertEq(DeltaChess:BerserkTournamentGame(blackGame.id), false)
+      assertEq(A.lastPrinted(out), "You can only berserk before your first move.")
+    end)
   end)
 end)

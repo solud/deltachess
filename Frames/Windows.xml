@@ -1049,6 +1049,31 @@
                             <Anchor point="LEFT" relativeTo="$parentDrawButton" relativePoint="RIGHT" x="5" y="0"/>
                         </Anchors>
                     </Button>
+                    <!-- In a tournament game, in place of the spectator controls. -->
+                    <Frame name="$parentTournament" parentKey="tournamentPanel" hidden="true">
+                        <Size x="220" y="44"/>
+                        <Anchors>
+                            <Anchor point="BOTTOMLEFT" x="0" y="52"/>
+                        </Anchors>
+                        <Layers>
+                            <Layer level="ARTWORK">
+                                <FontString parentKey="info" inherits="GameFontNormalSmall" justifyH="LEFT">
+                                    <Size x="220" y="16"/>
+                                    <Anchors>
+                                        <Anchor point="TOPLEFT"/>
+                                    </Anchors>
+                                </FontString>
+                            </Layer>
+                        </Layers>
+                        <Frames>
+                            <Button name="$parentBerserk" parentKey="berserkButton" inherits="UIPanelButtonTemplate" text="Berserk">
+                                <Size x="140" y="22"/>
+                                <Anchors>
+                                    <Anchor point="BOTTOMLEFT"/>
+                                </Anchors>
+                            </Button>
+                        </Frames>
+                    </Frame>
                     <!-- Spectator controls above the turn label. Lua sizes the panel and
                          shrinks the move list to make room. -->
                     <Frame name="$parentSpectators" parentKey="spectatorPanel" hidden="true">

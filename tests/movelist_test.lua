@@ -52,8 +52,13 @@ local function newList()
   return { scrollChild = child, historyText = widget(), rows = {} }
 end
 
+-- Rows are made while rendering, and other test files replace CreateFrame
+-- when they load, so put this file's back for the call.
 local function render(info, board, highlight)
+  local saved = CreateFrame
+  CreateFrame = widget
   UI:RenderMoveList(info, board:GetMoveHistory(), board:GetMoveDurations(), highlight)
+  CreateFrame = saved
 end
 
 Test.suite("Move list", "movelist")

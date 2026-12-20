@@ -1099,11 +1099,6 @@ local TIME_COLORS = {
     black = { 0.45, 0.45, 0.45, 1 },
 }
 
---- Format seconds for the move list: one decimal, e.g. "4.2".
-function DeltaChess.UI:FormatMoveSeconds(seconds)
-    return string.format("%.1f", seconds or 0)
-end
-
 --- Bar width in pixels for a move time, relative to the longest move shown.
 function DeltaChess.UI:MoveTimeBarWidth(seconds, longest)
     if not seconds or seconds <= 0 or not longest or longest <= 0 then return 1 end
@@ -1156,7 +1151,7 @@ local function SetTimeLine(line, seconds, longest)
     end
     line.bar:SetWidth(DeltaChess.UI:MoveTimeBarWidth(seconds, longest))
     line.bar:Show()
-    line.text:SetText(DeltaChess.UI:FormatMoveSeconds(seconds))
+    line.text:SetText(string.format("%.1f", seconds))
     line.text:Show()
 end
 
@@ -1168,7 +1163,6 @@ end
 -- @param durations array of seconds per move (same order), or nil to hide times
 -- @param highlightIndex optional move index to highlight (replay)
 function DeltaChess.UI:RenderMoveList(info, moves, durations, highlightIndex)
-    if not info or not info.scrollChild then return end
     if info.historyText then info.historyText:SetText("") end
     local width = info.scrollChild:GetWidth()
     local function seconds(i)

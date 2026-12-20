@@ -42,5 +42,6 @@ Spectate.lua
 SpectatorWindow.lua
 Tournament.lua
 TournamentWindow.lua
+MiniBoard.lua
 SavedData.lua
 Minimap.lua

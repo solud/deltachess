@@ -40,5 +40,7 @@ Bnet.lua
 Communication.lua
 Spectate.lua
 SpectatorWindow.lua
+Tournament.lua
+TournamentWindow.lua
 SavedData.lua
 Minimap.lua

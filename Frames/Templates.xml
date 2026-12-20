@@ -258,6 +258,38 @@
         </Frames>
     </Button>
 
+    <!-- A row of the Tournaments list: the event, then Join and Watch. -->
+    <Button name="DeltaChessTournamentRowTemplate" virtual="true">
+        <Size x="545" y="36"/>
+        <Layers>
+            <Layer level="BACKGROUND">
+                <Texture parentKey="bg" setAllPoints="true"/>
+            </Layer>
+            <Layer level="OVERLAY">
+                <FontString parentKey="info" inherits="GameFontNormalSmall" justifyH="LEFT" wordwrap="true">
+                    <Anchors>
+                        <Anchor point="LEFT" x="8" y="0"/>
+                        <Anchor point="RIGHT" x="-140" y="0"/>
+                    </Anchors>
+                </FontString>
+            </Layer>
+        </Layers>
+        <Frames>
+            <Button name="$parentWatch" parentKey="watchBtn" inherits="UIPanelButtonTemplate" text="Watch">
+                <Size x="60" y="22"/>
+                <Anchors>
+                    <Anchor point="RIGHT" x="-8" y="0"/>
+                </Anchors>
+            </Button>
+            <Button name="$parentJoin" parentKey="joinBtn" inherits="UIPanelButtonTemplate" text="Join">
+                <Size x="60" y="22"/>
+                <Anchors>
+                    <Anchor point="RIGHT" relativeTo="$parentWatch" relativePoint="LEFT" x="-4" y="0"/>
+                </Anchors>
+            </Button>
+        </Frames>
+    </Button>
+
     <Button name="DeltaChessHistoryEntryTemplate" virtual="true">
         <Size x="545" y="72"/>
         <Layers>

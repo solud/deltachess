@@ -129,6 +129,55 @@
                             <Anchor point="LEFT" relativeTo="$parentModeBot" relativePoint="RIGHT" x="8" y="0"/>
                         </Anchors>
                     </Button>
+                    <Button name="$parentModeTournaments" parentKey="modeTournaments" inherits="UIPanelButtonTemplate" text="Tournaments">
+                        <Size x="140" y="28"/>
+                        <Anchors>
+                            <Anchor point="LEFT" relativeTo="$parentModeWatch" relativePoint="RIGHT" x="8" y="0"/>
+                        </Anchors>
+                    </Button>
+
+                    <!-- Tournaments: lobbies whose info has `tour`, from chess:Tournaments(). -->
+                    <Frame name="$parentTournamentsArea" parentKey="tournamentsArea" hidden="true">
+                        <Anchors>
+                            <Anchor point="TOPLEFT" relativeTo="$parentModeQuick" relativePoint="BOTTOMLEFT" x="0" y="-16"/>
+                            <Anchor point="BOTTOMRIGHT"/>
+                        </Anchors>
+                        <Frames>
+                            <ScrollFrame name="$parentTournamentsScroll" parentKey="tournamentsScroll" inherits="UIPanelScrollFrameTemplate">
+                                <Anchors>
+                                    <Anchor point="TOPLEFT" x="0" y="0"/>
+                                    <Anchor point="BOTTOMRIGHT" x="-20" y="55"/>
+                                </Anchors>
+                                <ScrollChild>
+                                    <Frame name="ChessMainMenuTournamentsChild" parentKey="scrollChild">
+                                        <Size x="545" y="1"/>
+                                        <Layers>
+                                            <Layer level="OVERLAY">
+                                                <FontString parentKey="emptyText" inherits="GameFontNormal" justifyH="LEFT" text="No tournaments listed" hidden="true">
+                                                    <Color r="0.5" g="0.5" b="0.5"/>
+                                                    <Anchors>
+                                                        <Anchor point="TOPLEFT"/>
+                                                    </Anchors>
+                                                </FontString>
+                                            </Layer>
+                                        </Layers>
+                                    </Frame>
+                                </ScrollChild>
+                            </ScrollFrame>
+                            <Button name="$parentCreate" parentKey="createBtn" inherits="UIPanelButtonTemplate" text="Create tournament">
+                                <Size x="275" y="45"/>
+                                <Anchors>
+                                    <Anchor point="BOTTOMLEFT" x="0" y="0"/>
+                                </Anchors>
+                            </Button>
+                            <Button name="$parentOpen" parentKey="openBtn" inherits="UIPanelButtonTemplate" text="Open my tournament">
+                                <Size x="275" y="45"/>
+                                <Anchors>
+                                    <Anchor point="LEFT" relativeTo="$parentCreate" relativePoint="RIGHT" x="10" y="0"/>
+                                </Anchors>
+                            </Button>
+                        </Frames>
+                    </Frame>
 
                     <!-- Games with spectators on, from chess:Games(). -->
                     <Frame name="$parentWatchArea" parentKey="watchArea" hidden="true">

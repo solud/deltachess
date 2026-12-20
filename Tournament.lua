@@ -1,0 +1,537 @@
+-- Tournament.lua - Tournaments. LibChessMultiplayer runs the event through one
+-- lobby: registration, pairings, results, standings and the organizer's
+-- commands. This is the addon's side of it: joining or creating one, following
+-- its events and what the tournament window shows. The window is
+-- TournamentWindow.lua.
+
+local DeltaChess = LibStub("DeltaChess-1.0")
+
+local function Red(text)
+    return "|cFFFF0000" .. text .. "|r"
+end
+
+local FORMAT_NAMES = { swiss = "Swiss", arena = "Arena" }
+local RESULT_TEXT = { ["1-0"] = "1-0", ["0-1"] = "0-1", ["1/2-1/2"] = "½-½" }
+local FLAG = { CORRECTED = 4, FORFEIT = 8, ADJUDICATED = 16, SINGLE = 32 }
+local FLAME = "|TInterface\\Icons\\Spell_Fire_Flamebolt:12:12|t "
+local LAST_MINUTE = 60  -- Arena: no new games start in the final minute
+
+local function HasFlag(flags, flag)
+    return math.floor((flags or 0) / flag) % 2 == 1
+end
+
+-- Points and tiebreaks: whole numbers as they are, others to two places.
+local function Number(value)
+    if value == math.floor(value) then return tostring(value) end
+    return (string.format("%.2f", value):gsub("0+$", ""):gsub("%.$", ""))
+end
+
+local function PointsText(points)
+    return points == 1 and "1 point" or (Number(points) .. " points")
+end
+
+-- A tournament clock { hostTime, hostInc } as "5+3".
+local function ClockText(clock)
+    if not clock then return "Untimed" end
+    return string.format("%g+%d", clock.hostTime, clock.hostInc)
+end
+
+local function Contains(list, value)
+    for _, item in ipairs(list) do
+        if item == value then return true end
+    end
+    return false
+end
+
+--- Seconds as "4:05", or "1:02:03" from an hour up.
+function DeltaChess:FormatCountdown(seconds)
+    seconds = math.max(0, math.floor(seconds + 0.5))
+    local h, m, s = math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60
+    if h > 0 then return string.format("%d:%02d:%02d", h, m, s) end
+    return string.format("%d:%02d", m, s)
+end
+
+--- Display name of an entry number.
+function DeltaChess:TournamentPlayerName(tour, n)
+    local player = tour:PlayerObject(n)
+    return player and player:DisplayName() or ("#" .. n)
+end
+
+--------------------------------------------------------------------------------
+-- Joining
+--------------------------------------------------------------------------------
+
+local REFUSALS = {
+    unsupported = "This copy of DeltaChess cannot run tournaments. It needs LibChessTournament and a newer LibMultiplayer.",
+    busy = "Leave your lobby or tournament first.",
+    ["no-route"] = "That tournament is no longer listed.",
+    password = "The tournament password was not accepted.",
+    full = "The tournament is full. You can still watch it.",
+    closed = "Registration is closed. You can still watch the tournament.",
+    spectators = "The tournament has no watcher seats left.",
+    timeout = "The organizer did not answer.",
+}
+
+local function RefusalText(code, message)
+    if code == "busy" and DeltaChess:OwnGameHasLobby() then
+        return "You can join a tournament once your own game with spectators ends."
+    end
+    return REFUSALS[code] or message or "Could not join the tournament."
+end
+
+--- Join a listed tournament as a player, or as a watcher. A locked one asks
+-- for its password first.
+function DeltaChess:JoinTournamentLobby(lobby, watch, password)
+    local current = self.chess:Tournament()
+    if current and current:LobbyId() == lobby:Id() then
+        self:ShowTournament()
+        return
+    end
+    if lobby:HasPassword() and not password then
+        StaticPopup_Show("CHESS_TOURNAMENT_PASSWORD", lobby:Title(), nil, { lobby = lobby, watch = watch })
+        return
+    end
+    -- A session sits in one lobby: watching a game gives way to the event.
+    self:LeaveWatch()
+    local tour, code, message = self.chess:JoinTournament(lobby, { watch = watch, password = password })
+    if not tour then
+        self:Print(Red(RefusalText(code, message)))
+        return
+    end
+    self:FollowTournament(tour)
+    self:Print(watch and ("Watching " .. lobby:Title() .. ".") or ("Joining " .. lobby:Title() .. "..."))
+    self:ShowTournament()
+end
+
+--------------------------------------------------------------------------------
+-- Following a tournament
+--------------------------------------------------------------------------------
+
+-- The library's events, by name. Each handler runs with the addon as self.
+local EVENTS = {}
+
+EVENTS.joined = function(self, tour, ok, reason)
+    if ok then return end
+    self:Print(Red(RefusalText(reason)))
+    self:ForgetTournament()
+end
+
+EVENTS.refused = function(self, tour, why)
+    self:Print(Red(RefusalText(why)))
+    -- Not registered: give the seat back, so it does not block the lobby.
+    tour:Leave()
+    self:ForgetTournament()
+end
+
+EVENTS.seat = function(self)
+    self:Print("Lost the tournament seat. Sitting down again...")
+end
+
+EVENTS.paused = function(self, tour, on)
+    self.poolSince = nil
+    self:Print(on and "You are paused. You keep your points and will not be paired until you resume."
+        or "You are back in the pool.")
+end
+
+EVENTS.closed = function(self, tour)
+    if tour:Phase() ~= "done" then self:Print("The tournament was closed.") end
+    self:ForgetTournament(true)
+end
+
+local EVENT_NAMES = {
+    "joined", "refused", "roster", "status", "pairing", "game", "result", "standings",
+    "berserk", "paused", "seat", "closed", "end", "mismatch", "noshow",
+}
+
+--- Follow a tournament's events: after creating or joining one, and after a
+-- reload for the one the library brought back.
+function DeltaChess:FollowTournament(tour)
+    if self.tournament == tour and self.tourRemovers then return end
+    self:ForgetTournament()
+    self.tournament = tour
+    self.tourRemovers = {}
+    for _, name in ipairs(EVENT_NAMES) do
+        table.insert(self.tourRemovers, tour:On(name, function(...)
+            if EVENTS[name] then EVENTS[name](self, tour, ...) end
+            -- The session is saved every two seconds and at logout, not on
+            -- each of the many events at the end of a round.
+            self:RefreshTournamentViews()
+        end))
+    end
+end
+
+--- Stop following the tournament: it was left, refused or closed. keepShown
+-- leaves its last state in the window until the window is closed.
+function DeltaChess:ForgetTournament(keepShown)
+    for _, remove in ipairs(self.tourRemovers or {}) do remove() end
+    self.tourRemovers = nil
+    if not keepShown then self.tournament = nil end
+    self:RefreshTournamentViews()
+end
+
+--- Leave the tournament. A player in a running event is withdrawn; the
+-- organizer's lobby closes, which ends the event for everyone.
+function DeltaChess:LeaveTournament()
+    local tour = self.chess:Tournament()
+    if tour then
+        tour:Leave()
+        self:Print("You left the tournament.")
+    end
+    self:ForgetTournament()
+    self:SaveChessSession()
+end
+
+function DeltaChess:RefreshTournamentViews()
+    self:RefreshTournamentList()
+    self.TournamentWindow:Refresh()
+end
+
+function DeltaChess:ShowTournament()
+    if self.tournament then self.TournamentWindow:Open() end
+end
+
+--------------------------------------------------------------------------------
+-- Creating a tournament
+--------------------------------------------------------------------------------
+
+-- What the create panel starts with the first time. Clocks are
+-- minutes+seconds, durations minutes.
+local FORM_DEFAULTS = {
+    format = "swiss", clock = "5+3", rounds = 5, byHand = false, roundDelay = 60, late = true, noShow = 120,
+    duration = 45, berserk = true, capacity = 32, spectators = 10,
+}
+--- A form for the create panel: the choices used last time, else the defaults.
+function DeltaChess:NewTournamentForm()
+    local last = self.db.settings.tournamentForm or {}
+    local form = { title = "", password = "" }
+    for key, value in pairs(FORM_DEFAULTS) do
+        if last[key] ~= nil then form[key] = last[key] else form[key] = value end
+    end
+    return form
+end
+
+local function Trimmed(text)
+    text = text:gsub("^%s+", ""):gsub("%s+$", "")
+    return text ~= "" and text or nil
+end
+
+--- List a tournament from the create panel's form, with this client as its
+-- organizer. Returns the tournament, or nil.
+function DeltaChess:CreateTournamentFromForm(form)
+    local opts = {
+        format = form.format,
+        title = Trimmed(form.title),
+        clock = form.clock,
+        capacity = form.capacity,
+        spectators = form.spectators,
+        password = Trimmed(form.password),
+    }
+    if form.format == "swiss" then
+        opts.rounds = form.rounds
+        opts.roundDelay = not form.byHand and form.roundDelay or nil
+        opts.late = form.late
+        opts.noShow = form.noShow
+    else
+        opts.duration = form.duration
+        opts.berserk = form.berserk
+    end
+    self:LeaveWatch()
+    local tour, code, message = self.chess:CreateTournament(opts)
+    if not tour then
+        self:Print(Red(RefusalText(code, message)))
+        return nil
+    end
+    local keep = {}
+    for key in pairs(FORM_DEFAULTS) do keep[key] = form[key] end
+    self.db.settings.tournamentForm = keep
+    self:FollowTournament(tour)
+    self:Print("Your tournament is listed. Players can join it from the Tournaments list.")
+    self:SaveChessSession()
+    self:ShowTournament()
+    return tour
+end
+
+--------------------------------------------------------------------------------
+-- The tournament window's buttons
+--------------------------------------------------------------------------------
+
+local NOT_STARTED = {
+    players = "At least two players must be registered.",
+    round = "The current round is not over yet.",
+    boards = "Too many boards for one lobby.",
+    done = "That was the last round.",
+}
+
+--- The window's buttons for this client: { key, label, enabled }, in order.
+function DeltaChess:TournamentButtons(tour)
+    local list = {}
+    local function add(key, label, enabled)
+        list[#list + 1] = { key = key, label = label, enabled = enabled ~= false }
+    end
+    local phase = tour:Phase()
+    if tour ~= self.chess:Tournament() then
+        add("dismiss", "Close")
+    elseif tour:IsOrganizer() then
+        if phase ~= "done" then
+            if tour:Registration() then add("close", "Close registration") else add("open", "Open registration") end
+        end
+        if phase == "waiting" then
+            add("start", "Start", tour:Active() >= 2)
+        elseif phase == "between" then
+            add("round", "Start round " .. (tour:Round() + 1))
+        end
+        if phase ~= "done" then add("end", "End tournament") end
+        add("leave", phase == "done" and "Close lobby" or "Cancel tournament")
+    else
+        local me = tour:Me() and self:TournamentEntry(tour, tour:Me())
+        if me and not me.withdrawn and phase ~= "done" then
+            if tour:Format() == "arena" and phase ~= "ending" then
+                if me.paused then add("resume", "Resume") else add("pause", "Pause") end
+            end
+            add("withdraw", "Withdraw")
+        end
+        add("leave", "Leave")
+    end
+    return list
+end
+
+--- A button of the tournament window was pressed.
+function DeltaChess:TournamentButton(key)
+    local tour = self.chess:Tournament()
+    if key == "dismiss" then
+        self.tournament = nil
+        self.TournamentWindow:Close()
+    elseif key == "open" then
+        tour:Open()
+    elseif key == "close" then
+        tour:Close()
+    elseif key == "start" or key == "round" then
+        local ok, why
+        if key == "start" then ok, why = tour:Start() else ok, why = tour:StartRound() end
+        if not ok then self:Print(Red(NOT_STARTED[why] or "That did not work.")) end
+    elseif key == "end" then
+        StaticPopup_Show("CHESS_TOURNAMENT_END")
+    elseif key == "pause" or key == "resume" then
+        if key == "pause" then tour:Pause() else tour:Resume() end
+        self:Print(key == "pause" and "Pausing..." or "Resuming...")
+    elseif key == "withdraw" then
+        tour:Withdraw()
+        self:Print("Withdrawing from the tournament. Your results so far still count.")
+    elseif key == "leave" then
+        if tour:Phase() == "done" or tour:Role() == "watcher" then
+            self:LeaveTournament()
+        else
+            StaticPopup_Show("CHESS_TOURNAMENT_LEAVE", tour:IsOrganizer()
+                and "Closing the lobby ends the tournament for everyone."
+                or "Leaving withdraws you from the tournament.")
+        end
+    end
+    self:SaveChessSession()
+    self:RefreshTournamentViews()
+end
+
+--------------------------------------------------------------------------------
+-- What the tournament window shows
+--------------------------------------------------------------------------------
+
+--- The entry of a player: { n, key, rating, withdrawn, paused, ... }.
+function DeltaChess:TournamentEntry(tour, n)
+    for _, entry in ipairs(tour:Players()) do
+        if entry.n == n then return entry end
+    end
+end
+
+--- "1-0", "½-½ ruled", "playing", "not started" or "called off" for a game.
+function DeltaChess:TournamentResultText(rec)
+    if rec.result then
+        local text = RESULT_TEXT[rec.result]
+        -- The latest word on it: a correction, else a forfeit or a ruling.
+        if HasFlag(rec.flags, FLAG.CORRECTED) then
+            text = text .. " corrected"
+        elseif HasFlag(rec.flags, FLAG.FORFEIT) then
+            text = text .. " forfeit"
+        elseif HasFlag(rec.flags, FLAG.ADJUDICATED) then
+            text = text .. " ruled"
+        end
+        return text
+    end
+    if rec.void then return "called off" end
+    if rec.started then return rec.paused and "paused" or "playing" end
+    return "not started"
+end
+
+--- The number of Swiss rounds. A player's copy learns it from a state, which
+-- can come a while after the start, so until then it is read from the lobby
+-- info the organizer updates at the start.
+function DeltaChess:TournamentRounds(tour)
+    if tour:Rounds() > 0 then return tour:Rounds() end
+    local lobby = tour:Lobby()
+    return lobby and tonumber(lobby:Info().tour.rounds) or 0
+end
+
+-- The game this client plays right now.
+local function MyPairing(tour)
+    local me = tour:Me()
+    for _, rec in ipairs(tour:Pairings()) do
+        if (rec.white == me or rec.black == me) and not rec.result and not rec.void then return rec end
+    end
+end
+
+-- The line under the header: the phase, with any countdown. Sets
+-- view.ticking when it shows a countdown.
+local function StatusLine(self, tour, view)
+    local phase = tour:Phase()
+    local organizer = tour:IsOrganizer()
+    if view.gone and phase ~= "done" then return "The tournament was closed." end
+    if phase == "waiting" then
+        if organizer then
+            return tour:Registration() and "Registration is open. Start when everyone is in."
+                or "Registration is closed. Open it again or start the tournament."
+        end
+        return (tour:Registration() and "Registration is open." or "Registration is closed.")
+            .. " Waiting for the organizer to start."
+    elseif phase == "round" then
+        return string.format("Round %d of %d is being played.", tour:Round(), self:TournamentRounds(tour))
+    elseif phase == "between" then
+        local nextRound = tour:Round() + 1
+        -- Only the organizer knows when the next round starts by itself.
+        if organizer and tour.nextRoundAt then
+            view.ticking = true
+            return string.format("Round %d starts in %s.", nextRound, self:FormatCountdown(tour.nextRoundAt - GetTime()))
+        elseif organizer then
+            return string.format("Start round %d when you are ready.", nextRound)
+        end
+        return string.format("Round %d of %d is over. Waiting for round %d.", tour:Round(),
+            self:TournamentRounds(tour), nextRound)
+    elseif phase == "running" then
+        view.ticking = true
+        return "Ends in " .. self:FormatCountdown(tour:TimeLeft()) .. "."
+    elseif phase == "ending" then
+        return "Time is up. Waiting for the last games to finish."
+    end
+    local top = tour:Standings()[1]
+    if top then
+        return string.format("Finished. %s wins with %s.", self:TournamentPlayerName(tour, top.n), PointsText(top.points))
+    end
+    return "Finished."
+end
+
+-- The line about this player's own game, bye, pause or wait in the pool.
+local function MyLine(self, tour, view)
+    local phase = tour:Phase()
+    local me = tour:Me() and self:TournamentEntry(tour, tour:Me())
+    local rec = me and MyPairing(tour)
+    local line
+    if not me or phase == "done" or view.gone then
+        line = nil
+    elseif me.withdrawn then
+        line = "You have withdrawn."
+    elseif rec then
+        local white = rec.white == me.n
+        line = string.format("You play %s against %s on board %d.", white and "White" or "Black",
+            self:TournamentPlayerName(tour, white and rec.black or rec.white), rec.b)
+    elseif tour:Format() == "swiss" then
+        if phase == "round" then
+            line = Contains(tour:Byes(tour:Round()), me.n) and "You have a bye this round." or "Your game this round is over."
+        end
+    elseif phase == "ending" then
+        line = "Time is up. No new games start."
+    elseif phase == "running" and me.paused then
+        line = "You are paused and will not be paired. Press Resume to play again."
+    elseif phase == "running" and tour:TimeLeft() <= LAST_MINUTE then
+        line = "No new games start in the final minute."
+    elseif phase == "running" then
+        -- In the pool, which is the organizer's: the wait is counted from when
+        -- this client saw the player free.
+        self.poolSince = self.poolSince or GetTime()
+        view.ticking = true
+        return "Waiting for opponent... " .. self:FormatCountdown(GetTime() - self.poolSince)
+    end
+    self.poolSince = nil
+    return line
+end
+
+-- Tiebreaks as a short line: Swiss Buchholz cut-1, Sonneborn-Berger and
+-- wins; Arena performance (with ratings), wins and games.
+local function TiebreakText(fmt, row)
+    if fmt == "arena" then
+        local text = string.format("W %s  G %s", Number(row.wins or 0), Number(row.games or 0))
+        return row.performance and ("Perf " .. Number(row.performance) .. "  " .. text) or text
+    end
+    return string.format("Bh %s  SB %s  W %s", Number(row.buchholz or 0), Number(row.sonnebornBerger or 0),
+        Number(row.wins or 0))
+end
+
+--- Everything the tournament window shows. Rows are { cols, mine, dim } with
+-- the player's n or the game's p.
+function DeltaChess:TournamentView(tour)
+    local fmt = tour:Format()
+    local me = tour:Me()
+    local view = {
+        title = tour.title or (FORMAT_NAMES[fmt] .. " tournament"),
+        format = fmt,
+        phase = tour:Phase(),
+        organizer = tour:IsOrganizer(),
+        gone = tour ~= self.chess:Tournament(),
+        roster = {},
+        pairings = {},
+        standings = {},
+    }
+
+    local entries, byN = tour:Players(), {}
+    for _, pl in ipairs(entries) do
+        byN[pl.n] = pl
+        view.roster[#view.roster + 1] = {
+            n = pl.n,
+            cols = { "#" .. pl.n, self:TournamentPlayerName(tour, pl.n), pl.rating and tostring(pl.rating) or "",
+                pl.withdrawn and "withdrawn" or (pl.paused and "paused" or "") },
+            mine = pl.n == me,
+            dim = pl.withdrawn,
+        }
+    end
+
+    local parts = { FORMAT_NAMES[fmt], ClockText(tour:Clock()) }
+    if fmt == "swiss" and self:TournamentRounds(tour) > 0 then
+        parts[#parts + 1] = string.format("round %d of %d", tour:Round(), self:TournamentRounds(tour))
+    elseif fmt == "arena" then
+        parts[#parts + 1] = math.floor(tour.dur / 60 + 0.5) .. " min"
+    end
+    parts[#parts + 1] = #entries == 1 and "1 player" or (#entries .. " players")
+    view.header = table.concat(parts, " · ")
+
+    -- Swiss: the current round, finished games too. Arena: the games being played.
+    local round = fmt == "swiss" and tour:Round() > 0 and tour:Round() or nil
+    for _, rec in ipairs(tour:Pairings(round)) do
+        view.pairings[#view.pairings + 1] = {
+            p = rec.p,
+            cols = { "B" .. rec.b, self:TournamentPlayerName(tour, rec.white), self:TournamentResultText(rec),
+                self:TournamentPlayerName(tour, rec.black) },
+            mine = me ~= nil and (rec.white == me or rec.black == me),
+            dim = rec.result ~= nil,
+        }
+    end
+    for _, n in ipairs(round and tour:Byes(round) or {}) do
+        view.pairings[#view.pairings + 1] = { cols = { "", self:TournamentPlayerName(tour, n), "bye", "" }, dim = true }
+    end
+
+    for _, row in ipairs(tour:Standings()) do
+        local pl = byN[row.n]
+        local name = (row.fire and FLAME or "") .. self:TournamentPlayerName(tour, row.n)
+        if pl.withdrawn then
+            name = name .. " (out)"
+        elseif pl.paused then
+            name = name .. " (paused)"
+        end
+        view.standings[#view.standings + 1] = {
+            n = row.n,
+            cols = { tostring(row.rank), name, Number(row.points), TiebreakText(fmt, row) },
+            mine = row.n == me,
+            dim = pl.withdrawn,
+        }
+    end
+
+    view.status = StatusLine(self, tour, view)
+    view.mine = MyLine(self, tour, view)
+    view.buttons = self:TournamentButtons(tour)
+    return view
+end

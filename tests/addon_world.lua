@@ -80,9 +80,12 @@ local noop = function() end
 A.CHILDREN = {
   DeltaChessLobbyRowTemplate = { "bg", "info", "joinBtn" },
   DeltaChessSquareFrameTemplate = { "bg", "checkIndicator", "pieceTexture" },
+  DeltaChessTournamentRowTemplate = { "bg", "info", "joinBtn", "watchBtn" },
+  BasicFrameTemplateWithInset = { "TitleText", "CloseButton" },
+  UICheckButtonTemplate = { "text" },
 }
 
-A.created = {}  -- template -> frames made, reset by asAddon
+A.created = {}  -- template -> frames made, and frames in all; reset by asAddon
 
 function A.widget(children)
   local w = { shown = true, enabled = true, points = {}, scripts = {} }
@@ -134,6 +137,7 @@ function A.widget(children)
 end
 
 local function fakeCreateFrame(_, _, _, template)
+  A.created.frames = (A.created.frames or 0) + 1
   if template then A.created[template] = (A.created[template] or 0) + 1 end
   return A.widget(A.CHILDREN[template])
 end

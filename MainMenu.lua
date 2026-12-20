@@ -1,5 +1,5 @@
 -- MainMenu.lua - Tabbed Play / History menu (Quick includes open lobbies,
--- Watch the games that allow spectators)
+-- Watch the games that allow spectators, Tournaments the listed events)
 
 local DeltaChess = LibStub("DeltaChess-1.0")
 local DeltaChessFramework = LibStub("DeltachessFramework-1.0")
@@ -91,6 +91,7 @@ function DeltaChess:LayoutMainMenuNavButtons()
             frame.playPanel.modeCustom,
             frame.playPanel.modeBot,
             frame.playPanel.modeWatch,
+            frame.playPanel.modeTournaments,
         }, {
             point = "TOPLEFT",
             relativePoint = "TOPLEFT",
@@ -131,6 +132,20 @@ function DeltaChess:LayoutPlayActionButtons()
             gap = 10,
             height = 45,
         })
+    end
+    local tours = frame.tournamentsArea
+    if tours then
+        local buttons = {}
+        if tours.createBtn:IsShown() then buttons[#buttons + 1] = tours.createBtn end
+        if tours.openBtn:IsShown() then buttons[#buttons + 1] = tours.openBtn end
+        if #buttons > 0 then
+            layoutFullWidthRow(tours, buttons, {
+                point = "BOTTOMLEFT",
+                relativePoint = "BOTTOMLEFT",
+                gap = 10,
+                height = 45,
+            })
+        end
     end
 end
 
@@ -511,7 +526,9 @@ function DeltaChess:SelectPlayMode(mode)
     highlightButton(frame.playPanel.modeCustom, mode == "custom")
     highlightButton(frame.playPanel.modeBot, mode == "bot")
     highlightButton(frame.playPanel.modeWatch, mode == "watch")
+    highlightButton(frame.playPanel.modeTournaments, mode == "tournaments")
     frame.watchArea:SetShown(mode == "watch")
+    frame.tournamentsArea:SetShown(mode == "tournaments")
     if frame.quickArea then
         if mode == "quick" then frame.quickArea:Show() else frame.quickArea:Hide() end
     end
@@ -529,6 +546,8 @@ function DeltaChess:SelectPlayMode(mode)
         self:RefreshLobbiesPanel()
     elseif mode == "watch" then
         self:RefreshGamesPanel()
+    elseif mode == "tournaments" then
+        self:RefreshTournamentsPanel()
     end
     self:LayoutPlayActionButtons()
 end
@@ -959,11 +978,11 @@ function DeltaChess:RefreshLobbiesPanel()
     scrollChild:SetHeight(math.max(y, 40))
 end
 
--- A lobby whose game has started and allows spectators. It is listed under
--- Watch, not with the open lobbies.
+-- A lobby whose game has started and allows spectators, or a tournament's.
+-- Those are listed under Watch and Tournaments, not with the open lobbies.
 function DeltaChess:IsGameLobby(lobby)
     local info = lobby:Info()
-    return type(info) == "table" and info.game ~= nil
+    return type(info) == "table" and (info.game ~= nil or info.tour ~= nil)
 end
 
 -- One of the player's own games, which they cannot watch.
@@ -1033,6 +1052,84 @@ function DeltaChess:RefreshWatchList()
         self:RefreshGamesPanel()
     else
         self:RefreshWatchTabLabel()
+    end
+end
+
+function DeltaChess:RefreshTournamentsTabLabel()
+    local chess = self:Chess()
+    local count = 0
+    for _, lobby in ipairs(chess and chess:Tournaments() or {}) do
+        if lobby:Info().tour.phase ~= "done" then count = count + 1 end
+    end
+    self.frames.mainMenu.playPanel.modeTournaments:SetText(string.format("Tournaments (%d)", count))
+end
+
+--- The Tournaments list, from chess:Tournaments(), with Join and Watch.
+function DeltaChess:RefreshTournamentsPanel()
+    local area = self.frames.mainMenu.tournamentsArea
+    local scrollChild = area.scrollChild
+    local rowWidth = math.floor(area.tournamentsScroll:GetWidth() or 0)
+    if rowWidth < 100 then rowWidth = 545 end
+    scrollChild:SetWidth(rowWidth)
+    self:RefreshTournamentsTabLabel()
+
+    local chess = self:Chess()
+    local current = chess and chess:Tournament()
+    area.createBtn:SetShown(current == nil)
+    area.openBtn:SetShown(self.tournament ~= nil)
+
+    -- Rows are reused on every refresh
+    if not scrollChild.rowPool then
+        scrollChild.rowPool = DeltaChess.RowPool.New(function()
+            return CreateFrame("Button", nil, scrollChild, "DeltaChessTournamentRowTemplate")
+        end)
+    end
+    scrollChild.rowPool:ReleaseAll()
+
+    local lobbies = chess and chess:Tournaments() or {}
+    scrollChild.emptyText:SetShown(#lobbies == 0)
+    for i, lobby in ipairs(lobbies) do
+        local row = scrollChild.rowPool:Acquire()
+        row:SetWidth(rowWidth)
+        row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -(i - 1) * 40)
+        local mine = current and current:LobbyId() == lobby:Id()
+        if mine then
+            row.bg:SetColorTexture(0.1, 0.2, 0.1, 0.6)
+        elseif i % 2 == 0 then
+            row.bg:SetColorTexture(0.1, 0.1, 0.1, 0.5)
+        else
+            row.bg:SetColorTexture(0.15, 0.15, 0.15, 0.5)
+        end
+        row.info:SetText(lobby:ToString())
+        -- One tournament at a time: while in one, only its row has a button.
+        local info = lobby:Info().tour
+        local live = info.phase ~= "done"
+        row.joinBtn:SetShown(mine or (live and info.reg ~= false))
+        row.joinBtn:SetText(mine and "Open" or "Join")
+        row.joinBtn:SetEnabled(mine or (not current and lobby:Count() < lobby:Capacity()))
+        row.joinBtn:SetScript("OnClick", function()
+            DeltaChess:JoinTournamentLobby(lobby)
+            DeltaChess:RefreshTournamentsPanel()
+        end)
+        row.watchBtn:SetShown(not mine and live)
+        row.watchBtn:SetEnabled(not current)
+        row.watchBtn:SetScript("OnClick", function()
+            DeltaChess:JoinTournamentLobby(lobby, true)
+            DeltaChess:RefreshTournamentsPanel()
+        end)
+    end
+    scrollChild:SetHeight(math.max(#lobbies * 40, 40))
+end
+
+--- Redraw the Tournaments label, and the list when it shows.
+function DeltaChess:RefreshTournamentList()
+    local menu = self.frames.mainMenu
+    if not menu then return end
+    if menu.activeTab == "play" and menu.playState.mode == "tournaments" then
+        self:RefreshTournamentsPanel()
+        self:LayoutPlayActionButtons()
+    else
+        self:RefreshTournamentsTabLabel()
     end
 end
 
@@ -1179,6 +1276,7 @@ function DeltaChess:WireMainMenu()
     frame.customArea = frame.playPanel.customArea
     frame.botArea = frame.playPanel.botArea
     frame.watchArea = frame.playPanel.watchArea
+    frame.tournamentsArea = frame.playPanel.tournamentsArea
 
     self:BuildTimeButtons(frame)
 
@@ -1203,6 +1301,19 @@ function DeltaChess:WireMainMenu()
         gamesScroll:SetScrollChild(gamesChild)
     end
     frame.watchArea.scrollChild = gamesChild
+
+    local tours = frame.tournamentsArea
+    local toursChild = tours.tournamentsScroll.scrollChild or ChessMainMenuTournamentsChild
+    if tours.tournamentsScroll:GetScrollChild() ~= toursChild then
+        tours.tournamentsScroll:SetScrollChild(toursChild)
+    end
+    tours.scrollChild = toursChild
+    tours.createBtn:SetScript("OnClick", function()
+        DeltaChess:ShowTournamentCreate()
+    end)
+    tours.openBtn:SetScript("OnClick", function()
+        DeltaChess:ShowTournament()
+    end)
 
     frame.dndCheck = frame.profileBar.dndCheck
     SetCheckLabel(frame.dndCheck, "DND")
@@ -1268,6 +1379,7 @@ function DeltaChess:WireMainMenu()
     frame.playPanel.modeCustom:SetScript("OnClick", function() DeltaChess:SelectPlayMode("custom") end)
     frame.playPanel.modeBot:SetScript("OnClick", function() DeltaChess:SelectPlayMode("bot") end)
     frame.playPanel.modeWatch:SetScript("OnClick", function() DeltaChess:SelectPlayMode("watch") end)
+    frame.playPanel.modeTournaments:SetScript("OnClick", function() DeltaChess:SelectPlayMode("tournaments") end)
 
     frame.quickArea.quickFindBtn:SetScript("OnClick", function()
         DeltaChess:FindMatch({ quick = true })
@@ -1393,6 +1505,7 @@ function DeltaChess:WireMainMenu()
                 DeltaChess:RefreshLobbiesPanel()
             end
             DeltaChess:RefreshWatchList()
+            DeltaChess:RefreshTournamentList()
         end)
     end
 end
@@ -1414,6 +1527,7 @@ function DeltaChess:ShowMainMenu()
     self:UpdateOpenBoardButton()
     self:RefreshLobbiesTabLabel()
     self:RefreshWatchTabLabel()
+    self:RefreshTournamentsTabLabel()
     self:UpdateFindMatchButton()
     self:SelectMainMenuTab(self.frames.mainMenu.activeTab or "play")
     self.frames.mainMenu:Show()

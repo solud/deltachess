@@ -2116,6 +2116,56 @@ StaticPopupDialogs["CHESS_SPECTATOR_REQUEST"] = {
 }
 
 --------------------------------------------------------------------------------
+-- TOURNAMENT POPUPS
+--------------------------------------------------------------------------------
+
+StaticPopupDialogs["CHESS_TOURNAMENT_PASSWORD"] = {
+    text = "%s\n\nThis tournament has a password.",
+    button1 = "Join",
+    button2 = "Cancel",
+    hasEditBox = true,
+    OnAccept = function(dialog, data)
+        local box = dialog.editBox or dialog:GetEditBox()  -- older clients have the field, newer the method
+        DeltaChess:JoinTournamentLobby(data.lobby, data.watch, box:GetText())
+    end,
+    EditBoxOnEnterPressed = function(box, data)
+        DeltaChess:JoinTournamentLobby(data.lobby, data.watch, box:GetText())
+        box:GetParent():Hide()
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+StaticPopupDialogs["CHESS_TOURNAMENT_END"] = {
+    text = "End the tournament now? In an Arena the games being played still count. In a Swiss tournament the standings are final as they are.",
+    button1 = "End",
+    button2 = "Cancel",
+    OnAccept = function()
+        DeltaChess.chess:Tournament():End()
+        DeltaChess:RefreshTournamentViews()
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+StaticPopupDialogs["CHESS_TOURNAMENT_LEAVE"] = {
+    text = "%s",
+    button1 = "Leave",
+    button2 = "Cancel",
+    OnAccept = function()
+        DeltaChess:LeaveTournament()
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+--------------------------------------------------------------------------------
 -- OTHER MENU FUNCTIONS
 --------------------------------------------------------------------------------
 

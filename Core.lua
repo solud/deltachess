@@ -124,6 +124,8 @@ local function Initialize()
         if DeltaChess.RestoreChessSession then
             DeltaChess:RestoreChessSession()
         end
+        -- The tournament this client was in, and its windows as they were.
+        DeltaChess:RestoreTournament()
         -- LibMultiplayer keeps a spectator seat across a reload.
         DeltaChess:RestoreWatch()
     end
@@ -246,6 +248,7 @@ eventFrame:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_LOGIN" then
         Initialize()
     elseif event == "PLAYER_LOGOUT" then
+        DeltaChess.loggingOut = true
         if DeltaChess.SaveChessSession then
             DeltaChess:SaveChessSession()
         end
@@ -717,9 +720,9 @@ function DeltaChess:RefreshMainMenuContent()
         return playerColor, isPlayerTurn, currentTurn
     end
     
-    -- Add entries
-    local yOffset = 0
-    scrollChild.emptyText:SetShown(#allBoards == 0)
+    -- Add entries: finished tournaments first, then the games
+    local yOffset = self:AddTournamentHistoryRows(scrollChild, rowWidth)
+    scrollChild.emptyText:SetShown(#allBoards == 0 and yOffset == 0)
     if #allBoards > 0 then
         local displayCount = math.min(#allBoards, 30)
         for i = 1, displayCount do
@@ -871,6 +874,41 @@ function DeltaChess:RefreshMainMenuContent()
     end
     
     scrollChild:SetHeight(math.max(yOffset, 100))
+end
+
+-- The summaries of the last finished tournaments, as the first rows of the
+-- History list. Returns the height they take.
+local TOURNAMENT_HISTORY_ROWS = 10
+function DeltaChess:AddTournamentHistoryRows(scrollChild, rowWidth)
+    local yOffset = 0
+    local textWidth = math.max(120, rowWidth - 170)
+    for i, summary in ipairs(self:TournamentSummaries()) do
+        if i > TOURNAMENT_HISTORY_ROWS then break end
+        local lines = self:TournamentSummaryLines(summary)
+        local entry = scrollChild.rowPool:Acquire()
+        entry:SetWidth(rowWidth)
+        entry:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -yOffset)
+        entry.bg:SetColorTexture(0.12, 0.1, 0.2, 0.7)
+        for _, text in ipairs({ entry.info, entry.dateText, entry.settingsText, entry.statusText }) do
+            text:SetJustifyH("LEFT")
+            text:SetWidth(textWidth)
+        end
+        entry.info:SetText(lines.title)
+        entry.dateText:SetText("|cFFAAAAAA" .. lines.date .. "|r")
+        entry.settingsText:SetText("|cFFAAAAAA" .. lines.settings .. "|r")
+        entry.statusText:SetText(lines.status)
+        entry.resumeBtn:Hide()
+        entry.resignBtn:Hide()
+        entry.pgnBtn:Hide()
+        entry.replayBtn:Hide()
+        entry.deleteBtn:Show()
+        entry.deleteBtn:SetScript("OnClick", function()
+            self.db.tournamentHistory[summary.id] = nil
+            self:RefreshMainMenuContent()
+        end)
+        yOffset = yOffset + 74
+    end
+    return yOffset
 end
 
 --------------------------------------------------------------------------------

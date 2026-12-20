@@ -108,7 +108,10 @@ local function Build()
         frame.actions[i]:SetPoint("BOTTOMLEFT", 16 + col * (ACTION_WIDTH + 6), 38 - line * 26)
     end
 
-    frame:SetScript("OnHide", function() ProctorGrid:DropViews({}) end)
+    frame:SetScript("OnHide", function()
+        ProctorGrid:DropViews({})
+        if DeltaChess.tournament and not DeltaChess.loggingOut then DeltaChess:TournamentMemory().gridShown = false end
+    end)
     -- The clocks and lines once a second; a move redraws its board.
     C_Timer.NewTicker(1, function()
         if frame:IsShown() then ProctorGrid:Refresh(true) end
@@ -121,11 +124,14 @@ function ProctorGrid:Open(page)
     self.frame = self.frame or Build()
     self.page = page or self.page
     self.frame:Show()
+    local saved = DeltaChess:TournamentMemory()
+    saved.gridShown, saved.gridPage = true, self.page
     self:Refresh()
 end
 
 function ProctorGrid:Page(delta)
     self.page = self.page + delta
+    DeltaChess:TournamentMemory().gridPage = self.page
     self:Refresh()
 end
 

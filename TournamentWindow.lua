@@ -174,6 +174,10 @@ local function Build()
         frame.buttons[i] = button
     end
 
+    frame:SetScript("OnHide", function()
+        -- Frames hide while the UI goes down for a reload; the window opens again after it.
+        if DeltaChess.tournament and not DeltaChess.loggingOut then DeltaChess:TournamentMemory().shown = false end
+    end)
     -- Countdowns and the time in the pool move on once a second; events redraw the rest.
     C_Timer.NewTicker(1, function()
         if frame:IsShown() and frame.ticking then TournamentWindow:Refresh() end
@@ -185,6 +189,7 @@ end
 function TournamentWindow:Open()
     self.frame = self.frame or Build()
     self.frame:Show()
+    DeltaChess:TournamentMemory().shown = true
     self:Refresh()
 end
 

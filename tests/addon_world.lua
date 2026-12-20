@@ -81,6 +81,8 @@ A.CHILDREN = {
   DeltaChessLobbyRowTemplate = { "bg", "info", "joinBtn" },
   DeltaChessSquareFrameTemplate = { "bg", "checkIndicator", "pieceTexture" },
   DeltaChessTournamentRowTemplate = { "bg", "info", "joinBtn", "watchBtn" },
+  DeltaChessHistoryEntryTemplate = { "bg", "info", "dateText", "settingsText", "statusText",
+    "resumeBtn", "resignBtn", "deleteBtn", "replayBtn", "pgnBtn" },
   BasicFrameTemplateWithInset = { "TitleText", "CloseButton" },
   UICheckButtonTemplate = { "text" },
 }

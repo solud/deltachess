@@ -108,8 +108,8 @@ end
 -- Following a tournament
 --------------------------------------------------------------------------------
 
--- What the addon keeps in ChessDB beside the library's own state: the
--- organizer's alerts.
+-- What the addon keeps in ChessDB beside the library's own state: which
+-- windows were open, and the organizer's alerts.
 function DeltaChess:TournamentMemory()
     local id = self.tournament:Id()
     if not self.db.tournament or self.db.tournament.id ~= id then
@@ -169,6 +169,7 @@ function DeltaChess:FollowTournament(tour)
             self:RefreshTournamentViews()
         end))
     end
+    self:TournamentMemory()
 end
 
 --- Stop following the tournament: it was left, refused or closed. keepShown
@@ -828,4 +829,109 @@ function DeltaChess:ProctorAddPlayer(name)
     self:SaveChessSession()
     self:RefreshTournamentViews()
     return n
+end
+
+--------------------------------------------------------------------------------
+-- The end, the history and reloads
+--------------------------------------------------------------------------------
+
+local function Ordinal(n)
+    local tens, ones = math.floor(n / 10) % 10, n % 10
+    if tens ~= 1 and ones == 1 then return n .. "st" end
+    if tens ~= 1 and ones == 2 then return n .. "nd" end
+    if tens ~= 1 and ones == 3 then return n .. "rd" end
+    return n .. "th"
+end
+
+--- Keep a short summary of a finished tournament in ChessDB, once.
+function DeltaChess:SaveTournamentSummary(tour)
+    self.db.tournamentHistory = self.db.tournamentHistory or {}
+    local id = tour:Id()
+    if self.db.tournamentHistory[id] then return self.db.tournamentHistory[id] end
+    local top, me = {}, nil
+    for i, row in ipairs(tour:Standings()) do
+        if i <= 3 then top[i] = { rank = row.rank, name = self:TournamentPlayerName(tour, row.n), points = row.points } end
+        if row.n == tour:Me() then me = { rank = row.rank, points = row.points } end
+    end
+    local summary = {
+        id = id,
+        title = tour.title or (FORMAT_NAMES[tour:Format()] .. " tournament"),
+        format = tour:Format(),
+        clock = ClockText(tour:Clock()),
+        rounds = tour:Format() == "swiss" and self:TournamentRounds(tour) or nil,
+        minutes = tour:Format() == "arena" and math.floor(tour.dur / 60 + 0.5) or nil,
+        players = #tour:Players(),
+        role = tour:Role(),
+        endedAt = time(),
+        top = top,
+        me = me,
+    }
+    self.db.tournamentHistory[id] = summary
+    return summary
+end
+
+--- The summaries, newest first.
+function DeltaChess:TournamentSummaries()
+    local list = {}
+    for _, summary in pairs(self.db.tournamentHistory or {}) do list[#list + 1] = summary end
+    table.sort(list, function(a, b) return a.endedAt > b.endedAt end)
+    return list
+end
+
+--- The lines of a summary's row in the History list.
+function DeltaChess:TournamentSummaryLines(summary)
+    local parts = { FORMAT_NAMES[summary.format], summary.clock }
+    if summary.rounds then parts[#parts + 1] = summary.rounds .. " rounds" end
+    if summary.minutes then parts[#parts + 1] = summary.minutes .. " min" end
+    parts[#parts + 1] = summary.players .. " players"
+    if summary.role == "organizer" then
+        parts[#parts + 1] = "you organized it"
+    elseif summary.role == "watcher" then
+        parts[#parts + 1] = "you watched it"
+    end
+    local top = {}
+    for _, row in ipairs(summary.top) do
+        top[#top + 1] = string.format("%d. %s %s", row.rank, row.name, Number(row.points))
+    end
+    if summary.me then
+        top[#top + 1] = string.format("You: %s, %s", Ordinal(summary.me.rank), PointsText(summary.me.points))
+    end
+    return {
+        title = "Tournament: " .. summary.title,
+        date = "Ended: " .. date("%Y-%m-%d %H:%M", summary.endedAt),
+        settings = table.concat(parts, " | "),
+        status = #top > 0 and table.concat(top, " · ") or "No games played",
+    }
+end
+
+EVENTS["end"] = function(self, tour)
+    local summary = self:SaveTournamentSummary(tour)
+    if summary.me then
+        self:Print(string.format("The tournament is over. You finished %s of %d with %s. A summary is in your history.",
+            Ordinal(summary.me.rank), summary.players, PointsText(summary.me.points)))
+    elseif summary.top[1] then
+        self:Print(string.format("The tournament is over. %s wins with %s. A summary is in your history.",
+            summary.top[1].name, PointsText(summary.top[1].points)))
+    else
+        self:Print("The tournament is over.")
+    end
+    self:ShowTournament()
+end
+
+--- After a reload: follow the tournament the library brought back and open
+-- its windows as they were.
+function DeltaChess:RestoreTournament()
+    local tour = self.chess:Tournament()
+    local saved = self.db.tournament
+    if not tour then
+        self.db.tournament = nil  -- it ended, or the library could not bring it back
+        return nil
+    end
+    self:FollowTournament(tour)
+    if saved and saved.id == tour:Id() then
+        self.db.tournament = saved
+        if saved.shown then self:ShowTournament() end
+        if saved.gridShown and tour:IsOrganizer() then self.ProctorGrid:Open(saved.gridPage) end
+    end
+    return tour
 end

@@ -1,7 +1,7 @@
 --[[
   Tournament tests: the Tournaments list, joining, the create panel, the
   tournament window for organizer, players and watchers, tournament games
-  in the game window, and the proctor grid.
+  in the game window, the proctor grid, the end summary and reloads.
   Run with: lua5.1 Libs/LibUnitWow/run.lua --no-toc
   The clients have LibChessTournament from Libs/. Without it, or with a
   LibMultiplayer that has no Tag or raw lane, the tests say they were skipped.
@@ -33,6 +33,8 @@ A.extraFields.watchView = A.NIL
 A.extraFields.tournament = A.NIL
 A.extraFields.tourRemovers = A.NIL
 A.extraFields.poolSince = A.NIL
+A.extraGlobals.time = function() return os.time end
+A.extraGlobals.date = function() return os.date end
 A.extraFields.Sound = setmetatable({}, { __index = function() return noop end })
 
 -- The addon bound to a client, with its tournament windows made afresh.
@@ -277,9 +279,11 @@ test("joining explains a password, a full event, closed registration and a missi
     advance(all, 5)
     assertTrue(A.printedLine(out, "The tournament password was not accepted."), A.lastPrinted(out))
     assertEq(DeltaChess.chess:Tournament(), nil)
+    assertEq(DeltaChess.db.tournament, nil)
 
     StaticPopupDialogs.CHESS_TOURNAMENT_PASSWORD.OnAccept(typed("secret"), out.popups[1].data)
     assertTrue(waitFor(all, function() return tour:Count() == 1 end), "registered with the password")
+    assertEq(DeltaChess.db.tournament.id, tour:Id())
   end)
   assertTrue(players[2].chess:JoinTournament(players[2].session:GetLobby(tour:LobbyId()), { password = "secret" }) ~= nil)
   assertTrue(waitFor(all, function() return tour:Count() == 2 end))
@@ -988,4 +992,139 @@ test("results that disagree, a single report and a no-show reach the organizer a
     assertEq(tour:Byes(2)[1], added)
     assertEq(rowAction(added):GetText(), "Withdraw")
   end)
+end)
+
+-- The end and reloads ---------------------------------------------------------------------
+
+test("the end of an event saves a short summary to the history", function()
+  local org, players, all = people(3)
+  local tour = create(org, all, { format = "swiss", title = "Quick Swiss", clock = "5+3", rounds = 1 })
+  register(tour, players, all)
+  assertTrue(tour:Start())
+  local rec = tour:Pairings(1)[1]
+  assertTrue(waitFor(all, function() return started(players, { rec }) end), "the game started")
+  local winner = playerOf(players, rec.white)
+
+  local db = A.newDb()
+  asAddon(winner, function(out)
+    playing(winner, out, function()
+      local mine = winner.chess:Tournament()
+      DeltaChess:FollowTournament(mine)
+      local white, black = gamesFor(players, rec.p)
+      finish(all, white, black, "white")
+      assertTrue(waitFor(all, function() return mine:Phase() == "done" end, 60), "the event ended")
+      assertTrue(A.printedLine(out, "The tournament is over. You finished 1st of 3 with 1 point. A summary is in your history."),
+        A.lastPrinted(out))
+      local frame = DeltaChess.TournamentWindow.frame
+      assertTrue(frame:IsShown(), "the final standings show")
+      assertTrue(frame.status:GetText():find("^Finished%. .+ wins with 1 point%.$") ~= nil, frame.status:GetText())
+
+      -- One summary, however often the end is heard. It is the first row of
+      -- the History list.
+      DeltaChess:SaveTournamentSummary(mine)
+      local count = 0
+      for _ in pairs(db.tournamentHistory) do count = count + 1 end
+      assertEq(count, 1)
+      local menu = { scrollChild = A.widget({ "emptyText" }), historyScroll = A.widget() }
+      DeltaChess.frames.mainMenu = menu
+      A.withFields(DeltaChess, { UpdateProfileBar = noop }, function() DeltaChess:RefreshMainMenuContent() end)
+      local row = menu.scrollChild.rowPool.rows[1]
+      assertEq(row.info:GetText(), "Tournament: Quick Swiss")
+      assertEq(row.settingsText:GetText(), "|cFFAAAAAASwiss | 5+3 | 1 rounds | 3 players|r")
+      assertTrue(row.statusText:GetText():find("^1%. .+ 1 · ") ~= nil, row.statusText:GetText())
+      assertTrue(row.statusText:GetText():find("You: 1st, 1 point", 1, true) ~= nil, row.statusText:GetText())
+      assertFalse(row.pgnBtn:IsShown())
+      row.deleteBtn:GetScript("OnClick")()
+      assertEq(db.tournamentHistory[tour:Id()], nil)
+    end)
+  end, db)
+end)
+
+-- The tournament window's state, for comparing before and after a reload.
+local function windowState()
+  local frame = DeltaChess.TournamentWindow.frame
+  local buttons = {}
+  for _, button in ipairs(frame.buttons) do
+    if button:IsShown() then buttons[#buttons + 1] = button.key end
+  end
+  return {
+    shown = frame:IsShown(),
+    header = frame.header:GetText(),
+    status = frame.status:GetText(),
+    mine = frame.mine:GetText(),
+    standings = #rowTexts(frame.standings),
+    buttons = table.concat(buttons, " "),
+  }
+end
+
+test("after a reload the tournament comes back as it was for organizer, player and watcher", function()
+  local org, players, all = people(3)
+  local watcher = A.addonClient("watch", "Watc")
+  all[#all + 1] = watcher
+  local tour = create(org, all, { format = "swiss", clock = "5+3", rounds = 3 })
+  register(tour, players, all)
+  assertTrue(watcher.chess:JoinTournament(watcher.session:GetLobby(tour:LobbyId()), { watch = true }) ~= nil)
+  advance(all, 3)
+  assertTrue(tour:Start())
+  local recs = tour:Pairings(1)
+  assertTrue(waitFor(all, function() return started(players, recs) end), "round 1 started")
+  advance(all, 3)
+  local byeClient = playerOf(players, tour:Byes(1)[1])
+
+  -- Each one's window as it was before the reload. The organizer also has
+  -- the grid open and an alert.
+  local states, dbs = {}, {}
+  local function before(client, role, extra)
+    dbs[role] = A.newDb()
+    asAddon(client, function()
+      DeltaChess:FollowTournament(client.chess:Tournament())
+      DeltaChess:ShowTournament()
+      if extra then extra() end
+      DeltaChess.TournamentWindow:Refresh()
+      states[role] = windowState()
+      DeltaChess:SaveChessSession()
+    end, dbs[role])
+  end
+  before(org, "organizer", function()
+    tour:Emit("noshow", recs[1], { recs[1].black })
+    DeltaChess:ShowProctorGrid()
+  end)
+  before(byeClient, "player")
+  before(watcher, "watcher")
+  assertEq(states.player.mine, "You have a bye this round.")
+  assertEq(states.watcher.buttons, "leave")
+
+  -- /reload: each client starts over from its saved variables.
+  local function reload(client, role, check)
+    A.W.dropClient(client)
+    local fresh = A.addonClient(client.id, client.unit)
+    for i, other in ipairs(all) do
+      if other == client then all[i] = fresh end
+    end
+    asAddon(fresh, function()
+      DeltaChess:RestoreChessSession()
+      local again = DeltaChess:RestoreTournament()
+      assertTrue(again ~= nil, role .. ": the tournament came back")
+      assertEq(again:Role(), role)
+      advance(all, 5)
+      DeltaChess.TournamentWindow:Refresh()
+      for key, value in pairs(states[role]) do
+        assertEq(windowState()[key], value, role .. ": " .. key)
+      end
+      if check then check() end
+    end, dbs[role])
+  end
+  reload(org, "organizer", function()
+    assertTrue(DeltaChess.ProctorGrid.frame:IsShown(), "the grid is open again")
+    local alerts = DeltaChess:TournamentAlerts()
+    assertEq(#alerts, 1, "the alert was kept")
+    assertEq(alerts[1].kind, "noshow")
+    assertTrue(DeltaChess.TournamentWindow.frame.alert:IsShown())
+  end)
+  reload(byeClient, "player")
+  reload(watcher, "watcher", function()
+    -- A window closed before the reload stays closed after it.
+    DeltaChess.TournamentWindow:Close()
+  end)
+  assertEq(dbs.watcher.tournament.shown, false)
 end)
